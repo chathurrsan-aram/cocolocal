@@ -77,13 +77,16 @@ later, for example when the 24 hours have passed.
    customer's order page and emails follow each step.
 4. The gear icon on `/admin` shows what's set up and has test buttons for email and WhatsApp.
 
-## If something can't connect
+## If Redis can't be reached
 
-On 9 December 2026, Vercel preview links failed every lookup of the Redis address
-("getaddrinfo EBUSY"). On Vercel, click & collect now asks the DNS server directly, then
-Cloudflare's DNS over HTTPS, when the normal lookup fails like that (`src/lib/collect/network.ts`).
-If Redis still can't be reached, the demo keeps orders in memory and the gear panel on `/admin`
-says "Can't reach the database". Vercel's runtime logs show the reason.
+On a preview link, the demo then keeps orders in memory and the gear panel on `/admin` says
+"Can't reach the database" with the error code. Live mode never does this. Vercel's runtime logs
+show the details.
+
+On 9 December 2026 this happened because `KV_REST_API_URL` pointed at an Upstash database that
+didn't exist. Vercel's functions reported it as `getaddrinfo EBUSY`, while a direct DNS query said
+`ENOTFOUND`. The fix is to connect the database to the project again in Vercel's Storage tab (or
+copy its REST URL and token into the two variables) and redeploy.
 
 ## Turning it off
 
