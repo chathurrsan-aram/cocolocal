@@ -116,3 +116,6 @@ Plan: `docs/superpowers/plans/2026-09-26-homepage-refresh.md`. Screenshots: `doc
 
 ### Coco Wheel — 26 September 2026
 - The live Coco Wheel at `/wheel` replaces the demo: `/spin` redirects there and `/wheel-demo.html` is removed. Plan: `docs/superpowers/plans/2026-09-26-coco-wheel.md`. The homepage hero button and the wheel strip (formerly “coming soon”) now link to `/wheel`.
+
+## 9 Dec 2026
+- Removed the Tuesday 10% off over £25 and Free Slushie Friday standing promos (no longer running). Free on-site parking is the only standing promo; the slushie section no longer shows a promo box.
