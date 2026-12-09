@@ -18,7 +18,7 @@
 import { randomInt } from 'node:crypto';
 import { MemoryStore } from '../wheel/memory-store.ts';
 import { RedisStore } from '../wheel/redis-store.ts';
-import { FallbackStore, preferIpv4Lookups } from './network.ts';
+import { FallbackStore, hardenDnsLookups } from './network.ts';
 import type { WheelStore } from '../wheel/store.ts';
 import { normaliseEmail, normaliseUkMobile } from '../wheel/contact.ts';
 import { pickup, openingHours, alcoholHours } from '../../data/collect/config.ts';
@@ -66,9 +66,9 @@ export function collectRuntime(env: Env = process.env): CollectRuntime | null {
   let storage: CollectRuntime['storage'];
   const g = globalThis as unknown as { __cocoCollectDemo?: MemoryStore; __cocoCollectRedisDemo?: { url: string; store: FallbackStore } };
   const demoMemory = () => (g.__cocoCollectDemo ??= new MemoryStore(now));
+  // See network.ts: Vercel preview functions have been failing system name lookups.
+  if (env.VERCEL) hardenDnsLookups();
   if (url && token) {
-    // See network.ts: Vercel has been failing IPv4+IPv6 lookups for the Redis host.
-    if (env.VERCEL) preferIpv4Lookups();
     if (mode === 'preview') {
       // The demo falls back to memory if Redis can't be reached, and the set-up panel says so.
       if (g.__cocoCollectRedisDemo?.url !== url) g.__cocoCollectRedisDemo = { url, store: new FallbackStore(new RedisStore(url, token), demoMemory()) };

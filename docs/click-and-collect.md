@@ -77,6 +77,14 @@ later, for example when the 24 hours have passed.
    customer's order page and emails follow each step.
 4. The gear icon on `/admin` shows what's set up and has test buttons for email and WhatsApp.
 
+## If something can't connect
+
+On 9 December 2026, Vercel preview links failed every lookup of the Redis address
+("getaddrinfo EBUSY"). On Vercel, click & collect now asks the DNS server directly, then
+Cloudflare's DNS over HTTPS, when the normal lookup fails like that (`src/lib/collect/network.ts`).
+If Redis still can't be reached, the demo keeps orders in memory and the gear panel on `/admin`
+says "Can't reach the database". Vercel's runtime logs show the reason.
+
 ## Turning it off
 
 Set `COLLECT_MODE=off` and redeploy, or revert the pull request. Nothing else on the site depends

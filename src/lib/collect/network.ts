@@ -1,37 +1,104 @@
 // Network helpers for click & collect on Vercel.
 //
-// Vercel functions have been seen failing every name lookup for the Upstash Redis host with
-// "getaddrinfo EBUSY" (December 2026). That happens when Node asks for IPv4 and IPv6 addresses in
-// one go. preferIpv4Lookups() asks for IPv4 first and only falls back to the normal lookup if that
-// fails. Vercel functions reach the internet over IPv4, so nothing is lost.
+// On 9 Dec 2026 Vercel preview functions (iad1, Node 24) failed every system name lookup for the
+// Upstash Redis host with "getaddrinfo EBUSY", even when asking for IPv4 only. Others have reported
+// the same on preview deployments. hardenDnsLookups() keeps the system lookup but, when it fails
+// like that, asks the DNS server directly (Node's built-in resolver) and then, if that fails too,
+// Cloudflare's DNS over HTTPS at 1.1.1.1 (an IP address, so it needs no lookup itself). Answers are
+// cached for five minutes. Nothing changes while the system lookup works.
 //
 // FallbackStore keeps the demo usable if Redis still can't be reached: preview mode only, it
 // switches that server to its own memory (the same as having no database) and says so on the
 // staff set-up panel. Live mode never uses it: real orders must be saved.
 import dns from 'node:dns';
+import https from 'node:https';
+import net from 'node:net';
 import type { WheelStore } from '../wheel/store.ts';
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, ...rest: unknown[]) => void;
+export type Address = { address: string; family: 4 | 6 };
+export type Resolver = (hostname: string) => Promise<Address[]>;
 
-export function preferIpv4Lookups() {
-  const g = globalThis as unknown as { __cocoIpv4Lookups?: boolean };
-  if (g.__cocoIpv4Lookups) return;
-  g.__cocoIpv4Lookups = true;
-  const original = dns.lookup;
-  const patched = (hostname: string, options: unknown, callback?: unknown) => {
+/** System lookup failures that mean "the resolver is broken", not "no such host". */
+const BROKEN_LOOKUP = new Set(['EBUSY', 'EAI_AGAIN', 'EAI_SYSTEM', 'EAI_FAIL', 'ESERVFAIL', 'ETIMEOUT', 'ETIMEDOUT', 'ECONNREFUSED']);
+const CACHE_MS = 5 * 60_000;
+
+/** Asks the DNS server from /etc/resolv.conf directly, without the system resolver. */
+export const resolveDirect: Resolver = hostname => new Promise((resolve, reject) => {
+  const resolver = new dns.Resolver({ timeout: 1500, tries: 1 });
+  resolver.resolve4(hostname, (err, addresses) => (err ? reject(err) : resolve(addresses.map(address => ({ address, family: 4 as const })))));
+});
+
+/** Cloudflare DNS over HTTPS, reached by IP address. */
+export const resolveOverHttps: Resolver = hostname => new Promise((resolve, reject) => {
+  const req = https.get({
+    host: '1.1.1.1', path: `/dns-query?name=${encodeURIComponent(hostname)}&type=A`,
+    headers: { accept: 'application/dns-json' }, timeout: 2500,
+  }, res => {
+    let body = '';
+    res.setEncoding('utf8');
+    res.on('data', chunk => { body += chunk; if (body.length > 64_000) req.destroy(new Error('DNS answer too large')); });
+    res.on('end', () => {
+      try {
+        const data = JSON.parse(body) as { Answer?: { type: number; data: string }[] };
+        const found = (data.Answer ?? []).filter(a => a.type === 1 && net.isIPv4(a.data)).map(a => ({ address: a.data, family: 4 as const }));
+        if (found.length) resolve(found);
+        else reject(Object.assign(new Error(`No IPv4 address for ${hostname}`), { code: 'ENOTFOUND' }));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+  req.on('timeout', () => req.destroy(Object.assign(new Error('DNS over HTTPS timed out'), { code: 'ETIMEDOUT' })));
+  req.on('error', reject);
+});
+
+/** A dns.lookup replacement. Pure apart from what it is given, so tests can drive it. */
+export function createLookup(original: typeof dns.lookup, resolvers: Resolver[], now: () => number = Date.now) {
+  const cache = new Map<string, { addresses: Address[]; until: number }>();
+  let systemBroken = false;
+  return (hostname: string, options: unknown, callback?: unknown) => {
     const cb = (typeof options === 'function' ? options : callback) as LookupCallback;
     const opts: dns.LookupOptions = typeof options === 'function' || options == null ? {}
       : typeof options === 'number' ? { family: options } : { ...(options as dns.LookupOptions) };
-    const family = opts.family;
-    if (family === 4 || family === 6 || family === 'IPv4' || family === 'IPv6') {
-      return Reflect.apply(original, dns, [hostname, opts, cb]);
-    }
-    return Reflect.apply(original, dns, [hostname, { ...opts, family: 4 }, (err: NodeJS.ErrnoException | null, ...rest: unknown[]) => {
+    const system = (o: dns.LookupOptions, done: LookupCallback) => Reflect.apply(original, dns, [hostname, o, done]);
+    // IPv6-only requests and IP literals go straight to the system lookup, as before.
+    if (opts.family === 6 || opts.family === 'IPv6' || net.isIP(hostname)) return system(opts, cb);
+    const reply = (addresses: Address[]) => (opts.all ? cb(null, addresses) : cb(null, addresses[0].address, addresses[0].family));
+    const cached = cache.get(hostname);
+    if (cached && cached.until > now()) { process.nextTick(reply, cached.addresses); return; }
+
+    /** Tries each resolver in turn; calls giveUp if none of them answers. */
+    const fallback = async (giveUp: () => void) => {
+      for (const resolve of resolvers) {
+        try {
+          const addresses = await resolve(hostname);
+          if (addresses.length) {
+            cache.set(hostname, { addresses, until: now() + CACHE_MS });
+            return reply(addresses);
+          }
+        } catch { /* try the next one */ }
+      }
+      giveUp();
+    };
+    // Once the system lookup has failed like that, go straight to the fallbacks, and give the
+    // system lookup another go only if they fail too.
+    if (systemBroken) { void fallback(() => system(opts, cb)); return; }
+    system(opts, (err, ...rest) => {
       if (!err) return cb(null, ...rest);
-      Reflect.apply(original, dns, [hostname, opts, cb]);
-    }]);
+      if (!BROKEN_LOOKUP.has(err.code ?? '')) return cb(err);
+      systemBroken = true;
+      void fallback(() => cb(err));
+    });
   };
-  dns.lookup = patched as unknown as typeof dns.lookup;
+}
+
+/** Installs createLookup once per server. Only called on Vercel. */
+export function hardenDnsLookups() {
+  const g = globalThis as unknown as { __cocoDnsLookups?: boolean };
+  if (g.__cocoDnsLookups) return;
+  g.__cocoDnsLookups = true;
+  dns.lookup = createLookup(dns.lookup, [resolveDirect, resolveOverHttps]) as unknown as typeof dns.lookup;
 }
 
 const NETWORK_CODES = new Set([
