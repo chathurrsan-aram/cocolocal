@@ -18,6 +18,7 @@
 import { randomInt } from 'node:crypto';
 import { MemoryStore } from '../wheel/memory-store.ts';
 import { RedisStore } from '../wheel/redis-store.ts';
+import { FallbackStore, preferIpv4Lookups } from './network.ts';
 import type { WheelStore } from '../wheel/store.ts';
 import { normaliseEmail, normaliseUkMobile } from '../wheel/contact.ts';
 import { pickup, openingHours, alcoholHours } from '../../data/collect/config.ts';
@@ -63,13 +64,21 @@ export function collectRuntime(env: Env = process.env): CollectRuntime | null {
   const token = env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN;
   let store: WheelStore;
   let storage: CollectRuntime['storage'];
+  const g = globalThis as unknown as { __cocoCollectDemo?: MemoryStore; __cocoCollectRedisDemo?: { url: string; store: FallbackStore } };
+  const demoMemory = () => (g.__cocoCollectDemo ??= new MemoryStore(now));
   if (url && token) {
-    store = new RedisStore(url, token);
+    // See network.ts: Vercel has been failing IPv4+IPv6 lookups for the Redis host.
+    if (env.VERCEL) preferIpv4Lookups();
+    if (mode === 'preview') {
+      // The demo falls back to memory if Redis can't be reached, and the set-up panel says so.
+      if (g.__cocoCollectRedisDemo?.url !== url) g.__cocoCollectRedisDemo = { url, store: new FallbackStore(new RedisStore(url, token), demoMemory()) };
+      store = g.__cocoCollectRedisDemo.store;
+    } else {
+      store = new RedisStore(url, token);
+    }
     storage = 'redis';
   } else if (mode === 'preview') {
-    const g = globalThis as unknown as { __cocoCollectDemo?: MemoryStore };
-    g.__cocoCollectDemo ??= new MemoryStore(now);
-    store = g.__cocoCollectDemo;
+    store = demoMemory();
     storage = 'memory';
   } else {
     return null;
@@ -120,10 +129,13 @@ export function notifyDeps(rt: CollectRuntime, requestOrigin: string): NotifyDep
 /** What the staff screen shows under "Set-up": no secrets, just what is switched on. */
 export function setupStatus(rt: CollectRuntime) {
   const wa = rt.whatsapp;
+  const unreachable = rt.ctx.store instanceof FallbackStore && Boolean(rt.ctx.store.degradedSince);
   return {
     mode: rt.mode,
     production: rt.production,
-    storage: rt.storage,
+    storage: unreachable ? 'memory' as const : rt.storage,
+    /** Redis is set up but this server couldn't reach it, so the demo is using memory. */
+    storageIssue: unreachable ? 'unreachable' as const : null,
     demoPin: rt.demoPin,
     gate: rt.gate.required ? (rt.gate.password ? 'password' : 'staff-only') : 'open',
     email: rt.email ? { provider: 'resend', from: rt.email.from, sandboxSender: rt.email.from.includes('@resend.dev') } : null,

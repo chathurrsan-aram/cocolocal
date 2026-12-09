@@ -12,7 +12,7 @@ import type { StaffOrderView, NotificationEntry } from '@/lib/collect/service';
 import { ItemIcon } from '../collect/ItemIcon';
 
 type Setup = {
-  mode: 'preview' | 'live'; production: boolean; storage: 'redis' | 'memory'; demoPin: boolean; gate: 'open' | 'password' | 'staff-only';
+  mode: 'preview' | 'live'; production: boolean; storage: 'redis' | 'memory'; storageIssue: 'unreachable' | null; demoPin: boolean; gate: 'open' | 'password' | 'staff-only';
   email: { provider: string; from: string; sandboxSender: boolean } | null;
   whatsapp: { provider: 'twilio' | 'meta'; sandbox: boolean } | null;
   shopWhatsApp: string | null; shopWhatsAppFull: string | null; shopEmail: string | null;
@@ -264,7 +264,7 @@ export default function AdminApp() {
       </div>
 
       {board.setup.mode === 'preview' && (
-        <p className="ad-demo"><strong>Demo</strong> Sample prices, nothing is charged. {board.setup.storage === 'memory' ? 'No database connected yet, so orders can disappear when the server restarts.' : 'Orders are saved in Redis.'}</p>
+        <p className="ad-demo"><strong>Demo</strong> Sample prices, nothing is charged. {board.setup.storage === 'redis' ? 'Orders are saved in Redis.' : board.setup.storageIssue ? 'The database can’t be reached right now, so orders can disappear when the server restarts.' : 'No database connected yet, so orders can disappear when the server restarts.'}</p>
       )}
 
       <main className="ad-board">
@@ -657,8 +657,10 @@ function SetupPanel({ setup, onClose, onSignOut, latest }: { setup: Setup; onClo
           <SetupRow ok={setup.mode === 'preview' || setup.live.ok} icon={<Info size={18} />} title={setup.mode === 'preview' ? 'Demo mode' : setup.live.ok ? 'Live' : 'Live, but not ready'}>
             {setup.mode === 'preview' ? `Sample catalogue (${setup.catalogue.items} items, ${setup.catalogue.version}). Every order is marked DEMO and nothing is charged.` : setup.live.reasons.join('; ') || 'Taking real orders.'}
           </SetupRow>
-          <SetupRow ok={setup.storage === 'redis'} icon={<Database size={18} />} title={setup.storage === 'redis' ? 'Orders saved in Redis' : 'No database connected'}>
-            {setup.storage === 'redis' ? 'Orders survive restarts and every device sees the same list.' : 'Orders live in the server’s memory, so they can vanish when Vercel restarts it. Connect Upstash Redis to the project in Vercel’s Storage tab.'}
+          <SetupRow ok={setup.storage === 'redis'} icon={<Database size={18} />} title={setup.storage === 'redis' ? 'Orders saved in Redis' : setup.storageIssue ? 'Can’t reach the database' : 'No database connected'}>
+            {setup.storage === 'redis' ? 'Orders survive restarts and every device sees the same list.'
+              : setup.storageIssue ? 'Redis is connected to the project, but this server couldn’t reach it, so the demo is keeping orders in memory for now. It tries Redis again when Vercel starts a fresh server.'
+                : 'Orders live in the server’s memory, so they can vanish when Vercel restarts it. Connect Upstash Redis to the project in Vercel’s Storage tab.'}
           </SetupRow>
           <SetupRow ok={Boolean(setup.email)} icon={<Mail size={18} />} title={setup.email ? 'Order emails are on' : 'Order emails are off'}>
             {setup.email ? <>Sent by Resend from <code>{setup.email.from}</code>.{setup.email.sandboxSender ? ' Until the shop’s domain is verified in Resend, emails only reach the address the Resend account was made with.' : ''}</> : <>Add <code>RESEND_API_KEY</code> in Vercel’s environment variables, then redeploy.</>}

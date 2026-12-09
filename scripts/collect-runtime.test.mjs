@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectMode, isProduction } from '../src/lib/collect/mode.ts';
 import { collectRuntime, setupStatus, notifyDeps, DEMO_STAFF_PIN } from '../src/lib/collect/runtime.ts';
+import { FallbackStore, isNetworkError, preferIpv4Lookups } from '../src/lib/collect/network.ts';
+import { MemoryStore } from '../src/lib/wheel/memory-store.ts';
+import dns from 'node:dns';
 
 const PROD = { VERCEL_ENV: 'production', NODE_ENV: 'production' };
 const PREVIEW = { VERCEL_ENV: 'preview', NODE_ENV: 'production' };
@@ -80,4 +83,71 @@ test('providers, alert numbers and links come from the environment', () => {
   assert.equal(deps.render.assetOrigin, 'https://cocolocal.co.uk');
   assert.equal(collectRuntime({ ...PREVIEW, COLLECT_SHOP_WHATSAPP: 'off' }).shopWhatsApp, null);
   assert.equal(notifyDeps(collectRuntime(PREVIEW), 'https://branch.example').render.origin, 'https://branch.example');
+});
+
+const unreachable = () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo EBUSY x.upstash.io'), { code: 'EBUSY' }) });
+
+test('network errors are told apart from answers the server gave', () => {
+  assert.equal(isNetworkError(unreachable()), true);
+  assert.equal(isNetworkError(Object.assign(new Error('connect'), { code: 'ECONNREFUSED' })), true);
+  assert.equal(isNetworkError(new Error('ERR wrong number of arguments')), false);
+  assert.equal(isNetworkError(null), false);
+});
+
+test('the demo keeps working in memory when Redis cannot be reached', async () => {
+  let primaryCalls = 0;
+  const broken = new Proxy({}, { get: () => async () => { primaryCalls++; throw unreachable(); } });
+  const logs = [];
+  const store = new FallbackStore(broken, new MemoryStore(), msg => logs.push(msg));
+  assert.equal(store.degradedSince, null);
+  assert.equal(await store.set('k', 'v'), true, 'falls back to memory');
+  assert.ok(store.degradedSince);
+  assert.equal(await store.get('k'), 'v');
+  assert.equal(await store.incr('n', 60), 1);
+  assert.equal(primaryCalls, 1, 'stops asking Redis once it is unreachable');
+  assert.equal(logs.length, 1);
+
+  const answering = new Proxy({}, { get: () => async () => { throw new Error('WRONGTYPE'); } });
+  const strict = new FallbackStore(answering, new MemoryStore(), () => {});
+  await assert.rejects(strict.get('k'), /WRONGTYPE/, 'real Redis errors still surface');
+  assert.equal(strict.degradedSince, null);
+});
+
+test('preview with Redis uses the fallback store and reports when Redis is unreachable', async () => {
+  const env = { ...PREVIEW, KV_REST_API_URL: 'https://fallback-test.upstash.io', KV_REST_API_TOKEN: 'tok' };
+  const rt = collectRuntime(env);
+  assert.equal(rt.storage, 'redis');
+  assert.ok(rt.ctx.store instanceof FallbackStore);
+  assert.equal(collectRuntime(env).ctx.store, rt.ctx.store, 'one store per server, so the switch sticks');
+  assert.equal(setupStatus(rt).storageIssue, null);
+  rt.ctx.store.degradedSince = new Date().toISOString();
+  assert.equal(setupStatus(rt).storage, 'memory');
+  assert.equal(setupStatus(rt).storageIssue, 'unreachable');
+  const live = collectRuntime({ ...PROD, COLLECT_MODE: 'live', KV_REST_API_URL: 'https://fallback-test.upstash.io', KV_REST_API_TOKEN: 'tok', COLLECT_STAFF_PIN: '8642' });
+  assert.equal(live.ctx.store instanceof FallbackStore, false, 'live orders are never kept in memory');
+});
+
+test('name lookups ask for IPv4 first and fall back to the normal lookup', async () => {
+  const original = dns.lookup;
+  const calls = [];
+  dns.lookup = (host, opts, cb) => {
+    calls.push({ host, family: opts.family ?? 0, all: Boolean(opts.all) });
+    if (host === 'v6only.example' && opts.family === 4) return cb(Object.assign(new Error('nope'), { code: 'ENOTFOUND' }));
+    return opts.all ? cb(null, [{ address: '192.0.2.1', family: 4 }]) : cb(null, '192.0.2.1', 4);
+  };
+  try {
+    preferIpv4Lookups();
+    preferIpv4Lookups();
+    const lookup = (host, opts) => new Promise((resolve, reject) => dns.lookup(host, opts, (err, ...rest) => (err ? reject(err) : resolve(rest))));
+    assert.deepEqual(await lookup('redis.example', { all: true, hints: 32 }), [[{ address: '192.0.2.1', family: 4 }]]);
+    assert.deepEqual(calls.at(-1), { host: 'redis.example', family: 4, all: true });
+    calls.length = 0;
+    await lookup('v6only.example', {});
+    assert.deepEqual(calls.map(c => c.family), [4, 0], 'falls back to the normal lookup');
+    calls.length = 0;
+    await lookup('pinned.example', { family: 6 });
+    assert.deepEqual(calls.map(c => c.family), [6], 'explicit families are left alone');
+  } finally {
+    dns.lookup = original;
+  }
 });
