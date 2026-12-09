@@ -54,7 +54,7 @@ export const resolveOverHttps: Resolver = hostname => new Promise((resolve, reje
 });
 
 /** A dns.lookup replacement. Pure apart from what it is given, so tests can drive it. */
-export function createLookup(original: typeof dns.lookup, resolvers: Resolver[], now: () => number = Date.now) {
+export function createLookup(original: typeof dns.lookup, resolvers: Resolver[], now: () => number = Date.now, log: (message: string) => void = () => {}) {
   const cache = new Map<string, { addresses: Address[]; until: number }>();
   let systemBroken = false;
   return (hostname: string, options: unknown, callback?: unknown) => {
@@ -75,9 +75,13 @@ export function createLookup(original: typeof dns.lookup, resolvers: Resolver[],
           const addresses = await resolve(hostname);
           if (addresses.length) {
             cache.set(hostname, { addresses, until: now() + CACHE_MS });
+            log(`[collect] DNS: ${resolve.name || 'fallback'} answered for ${hostname}`);
             return reply(addresses);
           }
-        } catch { /* try the next one */ }
+        } catch (err) {
+          const e = err as NodeJS.ErrnoException;
+          log(`[collect] DNS: ${resolve.name || 'fallback'} failed for ${hostname}: ${e?.code ?? ''} ${e?.message ?? err}`);
+        }
       }
       giveUp();
     };
@@ -87,6 +91,7 @@ export function createLookup(original: typeof dns.lookup, resolvers: Resolver[],
     system(opts, (err, ...rest) => {
       if (!err) return cb(null, ...rest);
       if (!BROKEN_LOOKUP.has(err.code ?? '')) return cb(err);
+      log(`[collect] DNS: system lookup failed for ${hostname} (${err.code}), trying fallbacks`);
       systemBroken = true;
       void fallback(() => cb(err));
     });
@@ -98,7 +103,8 @@ export function hardenDnsLookups() {
   const g = globalThis as unknown as { __cocoDnsLookups?: boolean };
   if (g.__cocoDnsLookups) return;
   g.__cocoDnsLookups = true;
-  dns.lookup = createLookup(dns.lookup, [resolveDirect, resolveOverHttps]) as unknown as typeof dns.lookup;
+  dns.lookup = createLookup(dns.lookup, [resolveDirect, resolveOverHttps], Date.now, message => console.warn(message)) as unknown as typeof dns.lookup;
+  console.info('[collect] DNS fallback installed');
 }
 
 const NETWORK_CODES = new Set([
