@@ -4,7 +4,10 @@ import type { WheelStore } from './store.ts';
 
 export class RedisStore implements WheelStore {
   private redis: Redis;
-  constructor(url: string, token: string) { this.redis = new Redis({ url, token, automaticDeserialization: false }); }
+  /** `retries` overrides the client's default of 5 (click & collect's demo uses 1 to fall back quickly). */
+  constructor(url: string, token: string, { retries }: { retries?: number } = {}) {
+    this.redis = new Redis({ url, token, automaticDeserialization: false, ...(retries === undefined ? {} : { retry: { retries } }) });
+  }
 
   async get(key: string) { const v = await this.redis.get<string>(key); return v == null ? null : String(v); }
   async set(key: string, value: string, opts: { nx?: boolean; ex?: number } = {}) {

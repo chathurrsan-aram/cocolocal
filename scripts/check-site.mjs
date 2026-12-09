@@ -72,4 +72,19 @@ for (const [route, html] of pages) assert(!html.includes('href="/list"'), `${rou
 let listImages = 0;
 for (const [, src] of list.matchAll(/"img":\s*"(\/list\/img\/[^"]+)"/g)) { await access(`public${src}`); listImages++; }
 assert(listImages > 0, 'Cash and carry list must reference its handwriting crops');
-console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs and private-guide safeguards.`);
+// Click & collect is unlisted: off on the live site unless COLLECT_MODE says otherwise,
+// never linked from the main site, never in the sitemap, and every page guarded and noindex.
+// (Read as text, not imported: the build's Node version may not run TypeScript files.)
+const collectModeSrc = await rf('src/lib/collect/mode.ts', 'utf8');
+assert(collectModeSrc.includes("env.VERCEL_ENV === 'production'") && collectModeSrc.includes("return isProduction(env) ? 'off' : 'preview';"),
+  'Click & collect must default to off on the live site');
+for (const [route, html] of pages) {
+  assert(!/href="\/(?:collect|order|admin)(?:[/?#"])/.test(html), `${route}: click & collect or staff screen linked from the main site`);
+}
+assert(!/\/(?:collect|order|admin)</.test(sitemap), 'Click & collect pages must not be in the sitemap');
+for (const file of ['src/app/collect/layout.tsx', 'src/app/admin/layout.tsx']) {
+  const src = await rf(file, 'utf8');
+  assert(src.includes("collectMode() === 'off') notFound()") && src.includes('index: false'), `${file}: must 404 when off and be noindex`);
+}
+assert((await rf('src/app/order/page.tsx', 'utf8')).includes("collectMode() === 'off') notFound()"), '/order must 404 when click & collect is off');
+console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs, private-guide and click & collect safeguards.`);
