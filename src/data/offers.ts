@@ -20,21 +20,9 @@ export type Offer = {
 
 export const ALCOHOL_NOTE = "18+ · Please drink responsibly.";
 
-// Weekly promos that run all the time.
+// Promos that run all the time. Tuesday 10% off and Free Slushie Friday ended
+// (removed 9 Dec 2026).
 export const standingPromos: Offer[] = [
-  {
-    id: "tuesday-10",
-    title: "Tuesdays",
-    headline: "10% off when you spend over £25",
-    detail: "Every Tuesday, across the shop.",
-    terms: "Excludes tobacco.",
-  },
-  {
-    id: "slushie-friday",
-    title: "Free Slushie Friday",
-    headline: "A free Coco’s slushie with £3 spend",
-    detail: "Every Friday. Ask at the counter.",
-  },
   {
     id: "free-parking",
     title: "Free on-site parking",

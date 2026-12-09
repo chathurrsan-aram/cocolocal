@@ -363,8 +363,6 @@ button:disabled { cursor:wait }
 .chill-break-art img { width:100%; height:auto; display:block; border-radius:var(--r-media); box-shadow:var(--shadow-md) }
 .chill-break-film video { display:block; width:100%; max-height:700px; background:var(--ink); border-radius:var(--r-media); box-shadow:var(--shadow-md) }
 .chill-break-film figcaption { margin-top:12px; color:var(--muted); font-size:.84rem }
-.chill-break-promo { display:inline-grid; gap:6px; margin-top:32px; padding:18px 22px; border-radius:var(--r-card); background:var(--peach-soft) }
-.chill-break-promo strong { font-family:var(--display); font-size:1.15rem }
 
 /* Visit */
 .visit { display:grid; grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:clamp(32px,5vw,72px); align-items:stretch }

@@ -20,7 +20,7 @@ test('YAZOO does not show before 9 September', () => {
 
 test('standing promos never expire', () => {
   assert.equal(activeOffers(standingPromos, at('2030-01-01T00:00:00Z')).length, standingPromos.length);
-  assert.deepEqual(standingPromos.map(p => p.id), ['tuesday-10', 'slushie-friday', 'free-parking']);
+  assert.deepEqual(standingPromos.map(p => p.id), ['free-parking']);
 });
 
 test('every alcohol offer carries the 18+ line and every offer has text', () => {
