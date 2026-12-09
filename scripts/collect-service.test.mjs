@@ -6,6 +6,7 @@ import { fixtureCatalogue } from '../src/data/collect/fixture.ts';
 import {
   createOrder, getOrder, listOrders, staffAction, cancelByCustomer, setPaused, getSettings, availableSlots,
   customerView, staffView, checkStaffPin, recordNotifications, currentRev, normaliseOrderCode, ORDER_CODE_RE,
+  CODE_ALPHABET, latestOrder,
 } from '../src/lib/collect/service.ts';
 import { safeEqual, signSession, verifySession, signGate, verifyGate, checkGatePassword } from '../src/lib/collect/auth.ts';
 import { londonTime } from '../src/lib/collect/time.ts';
@@ -87,6 +88,54 @@ test('AT-10: a double tap with the same client token creates exactly one order',
   assert.equal(again.created, false);
   assert.equal(again.order.code, oks[0].order.code);
   assert.equal((await listOrders(ctx)).length, 1);
+});
+
+test('a retried order gets back the order it already made, even after its slot closes or the shop pauses', async () => {
+  const { ctx, advance } = harness();
+  const clientToken = 'tok_retry_after_cutoff_1234';
+  const first = await createOrder(ctx, input({ clientToken }));
+  assert.equal(first.ok, true);
+  advance(105 * 60 * 1000); // 11:45: the 12pm slot is now inside the 60-minute lead time
+  assert.equal((await createOrder(ctx, input())).error, 'slot-unavailable', 'a new order for that slot is refused');
+  const retry = await createOrder(ctx, input({ clientToken }));
+  assert.equal(retry.ok, true);
+  assert.equal(retry.created, false);
+  assert.equal(retry.order.code, first.order.code);
+  await setPaused(ctx, true);
+  const whilePaused = await createOrder(ctx, input({ clientToken }));
+  assert.equal(whilePaused.ok, true);
+  assert.equal(whilePaused.order.code, first.order.code);
+  assert.equal((await listOrders(ctx)).length, 1);
+});
+
+test('a generated code that starts with CC can still be looked up; only a longer CC- prefix is removed', async () => {
+  const { ctx } = harness();
+  const picks = ['C', 'C', '2', '3'].map(ch => CODE_ALPHABET.indexOf(ch));
+  ctx.randomInt = () => picks.shift() ?? 0;
+  const { order } = await createOrder(ctx, input());
+  assert.equal(order.code, 'CC23');
+  assert.equal((await getOrder(ctx, 'CC23'))?.code, 'CC23');
+  assert.equal((await getOrder(ctx, 'cc-cc23'))?.code, 'CC23');
+  assert.equal(normaliseOrderCode('CC23'), 'CC23');
+  assert.equal(normaliseOrderCode('CCCC'), 'CCCC');
+  assert.equal(normaliseOrderCode('CC-AB23'), 'AB23');
+  assert.equal(normaliseOrderCode('CC'), null);
+});
+
+test('the staff board keeps every unfinished order, however many finished ones are newer', async () => {
+  const { ctx } = harness();
+  const waiting = (await createOrder(ctx, input({ ip: 'w' }))).order;
+  for (const ip of ['a', 'b', 'c']) {
+    const { order } = await createOrder(ctx, input({ ip }));
+    for (const type of ['accept', 'start-picking', 'ready', 'collected']) {
+      assert.equal((await staffAction(ctx, order.code, { type })).ok, true, type);
+    }
+  }
+  const board = await listOrders(ctx, 2);
+  assert.equal(board.length, 3, 'the waiting order plus the two newest finished ones');
+  assert.equal(board.filter(o => o.status === 'collected').length, 2);
+  assert.equal(board.at(-1).code, waiting.code, 'still most recent first');
+  assert.equal((await latestOrder(ctx)).code, board[0].code, 'the newest order, for the test message');
 });
 
 test('paused shop refuses orders; rate limit stops floods from one address', async () => {

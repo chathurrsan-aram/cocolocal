@@ -81,7 +81,10 @@ export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export const ORDER_CODE_RE = /^[2-9A-HJKMNP-Z]{4}$/;
 
 export function normaliseOrderCode(raw: string) {
-  const code = String(raw ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^CC/, '');
+  const typed = String(raw ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  // A typed "CC-" (click & collect) prefix is fine, but a code itself can start with CC,
+  // so the prefix only comes off input that is longer than a code.
+  const code = typed.length > 4 && typed.startsWith('CC') ? typed.slice(2) : typed;
   return ORDER_CODE_RE.test(code) ? code : null;
 }
 
@@ -115,13 +118,25 @@ export async function getOrder(ctx: CollectContext, code: string): Promise<Order
   return raw ? (JSON.parse(raw) as Order) : null;
 }
 
-/** Most recent first. */
-export async function listOrders(ctx: CollectContext, limit = 120): Promise<Order[]> {
+const FINISHED: OrderStatus[] = ['collected', 'rejected', 'cancelled', 'no_show'];
+
+/**
+ * Most recent first: every unfinished order in the recent window, plus the newest
+ * `finishedLimit` finished ones, so a busy day can't push outstanding work off the board.
+ */
+export async function listOrders(ctx: CollectContext, finishedLimit = 120): Promise<Order[]> {
   const codes = await ctx.store.lrange(keys(ctx).list, -LIST_WINDOW, -1);
-  const unique = [...new Set(codes.reverse())].slice(0, limit);
+  const unique = [...new Set(codes.reverse())];
   if (!unique.length) return [];
   const raw = await ctx.store.mget(unique.map(c => keys(ctx).order(c)));
-  return raw.filter((r): r is string => Boolean(r)).map(r => JSON.parse(r) as Order);
+  const orders = raw.filter((r): r is string => Boolean(r)).map(r => JSON.parse(r) as Order);
+  let finished = 0;
+  return orders.filter(o => !FINISHED.includes(o.status) || finished++ < finishedLimit);
+}
+
+export async function latestOrder(ctx: CollectContext): Promise<Order | null> {
+  const [code] = await ctx.store.lrange(keys(ctx).list, -1, -1);
+  return code ? getOrder(ctx, code) : null;
 }
 
 async function withLock<T>(ctx: CollectContext, code: string, fn: () => Promise<T>): Promise<T> {
@@ -188,9 +203,23 @@ export type CreateOrderResult = { ok: true; order: Order; created: boolean } | {
 const NAME_RE = /^[\p{L}\p{M}' .-]+$/u;
 export const MAX_NOTE = 300;
 
+/** What a retried request gets: the order its token made, or "in progress" while the first copy is still running. */
+async function existingOrder(ctx: CollectContext, made: string | null): Promise<CreateOrderResult> {
+  const order = made && made !== 'pending' ? await getOrder(ctx, made) : null;
+  return order ? { ok: true, order, created: false } : { ok: false, error: 'in-progress' };
+}
+
 export async function createOrder(ctx: CollectContext, input: CreateOrderInput): Promise<CreateOrderResult> {
   const k = keys(ctx);
   if (!(await rateLimit(ctx, 'order', input.ip, 8, 600))) return { ok: false, error: 'rate-limited' };
+
+  // Double tap / retried request: the same client token always maps to one order. A retry gets
+  // that order back before any check that can change over time (pause, slot cut-off), so a lost
+  // response never leads to a refusal or a second order.
+  const token = /^[A-Za-z0-9_-]{16,80}$/.test(String(input.clientToken ?? '')) ? String(input.clientToken) : null;
+  const madeBefore = token ? await ctx.store.get(k.idem(token)) : null;
+  if (madeBefore) return existingOrder(ctx, madeBefore);
+
   if ((await getSettings(ctx)).paused) return { ok: false, error: 'paused' };
 
   const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
@@ -214,12 +243,9 @@ export async function createOrder(ctx: CollectContext, input: CreateOrderInput):
   });
   if (!slot) return { ok: false, error: 'slot-unavailable' };
 
-  // Double tap / retried request: the same client token always maps to one order.
-  const token = /^[A-Za-z0-9_-]{16,80}$/.test(String(input.clientToken ?? '')) ? String(input.clientToken) : null;
+  // Claim the token atomically, in case two copies of the same request arrive together.
   if (token && !(await ctx.store.set(k.idem(token), 'pending', { nx: true, ex: DAY }))) {
-    const existing = await ctx.store.get(k.idem(token));
-    const order = existing && existing !== 'pending' ? await getOrder(ctx, existing) : null;
-    return order ? { ok: true, order, created: false } : { ok: false, error: 'in-progress' };
+    return existingOrder(ctx, await ctx.store.get(k.idem(token)));
   }
 
   // Optional cap (off by default, D3): claim one numbered place atomically.

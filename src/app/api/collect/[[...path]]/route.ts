@@ -21,7 +21,7 @@ import { after, NextResponse, type NextRequest } from 'next/server';
 import { collectRuntime, notifyDeps, setupStatus, type CollectRuntime } from '@/lib/collect/runtime';
 import { collectMode } from '@/lib/collect/mode';
 import {
-  createOrder, getOrder, listOrders, currentRev, getSettings, setPaused, availableSlots, tokenMatches, cancelByCustomer,
+  createOrder, getOrder, listOrders, latestOrder, currentRev, getSettings, setPaused, availableSlots, tokenMatches, cancelByCustomer,
   staffAction, recordNotifications, checkStaffPin, customerView, staffView, rateLimit, normaliseOrderCode,
   type CreateOrderError, type Order, type StaffAction, type LineState,
 } from '@/lib/collect/service';
@@ -297,7 +297,7 @@ async function handlePost(req: NextRequest, rt: CollectRuntime, path: string[]) 
     if (b === 'test' && !c) {
       if (!(await rateLimit(ctx, 'test', ip, 6, 60))) return fail('rate-limited', 429);
       const deps = notifyDeps(rt, req.nextUrl.origin);
-      const latest = (await listOrders(ctx, 1))[0];
+      const latest = await latestOrder(ctx);
       const order = latest ?? sampleOrder(rt);
       if (body.channel === 'email') {
         if (!rt.email) return fail('email-not-set-up', 503);
