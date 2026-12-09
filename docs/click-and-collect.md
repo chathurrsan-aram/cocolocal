@@ -31,7 +31,9 @@ sets `COLLECT_MODE` there.
 On a Vercel preview link, everything works with no keys: ordering, the order page, the staff
 screen (demo PIN **2468**), accepting, packing, Challenge 25 and the email preview. Without keys:
 
-- orders are kept in the server's memory, so they can disappear when Vercel restarts it;
+- orders are kept in the server's memory. Vercel can run more than one copy of the server and shuts
+  idle ones down, so an order can be missing from the staff screen or disappear. Connect Redis for a
+  demo you can rely on;
 - emails and WhatsApp messages are logged on each order as "Not sent", with the reason. Staff can
   still message the customer and the shop phone from the order with one tap (wa.me links).
 
@@ -85,8 +87,19 @@ show the details.
 
 On 9 December 2026 this happened because `KV_REST_API_URL` pointed at an Upstash database that
 didn't exist. Vercel's functions reported it as `getaddrinfo EBUSY`, while a direct DNS query said
-`ENOTFOUND`. The fix is to connect the database to the project again in Vercel's Storage tab (or
-copy its REST URL and token into the two variables) and redeploy.
+`ENOTFOUND`. To fix it, open the project in Vercel, then the **Storage** tab:
+
+1. If an Upstash Redis database is listed, open it and connect it to this project (Production,
+   Preview and Development).
+2. If none is listed, choose **Create Database**, then **Upstash for Redis** on the free plan, and
+   connect it to this project.
+3. If Vercel says the variables already exist, delete the old ones first under Settings →
+   Environment Variables (`KV_URL`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`,
+   `KV_REST_API_READ_ONLY_TOKEN`, `REDIS_URL`, whichever are there), then connect again. Leave the
+   prefix setting alone, so the names stay `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+4. Redeploy. The gear panel on `/admin` should no longer say "Can't reach the database".
+
+The cash and carry list ticks (`/api/list`) use the same database, so they start syncing again too.
 
 ## Turning it off
 
