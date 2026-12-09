@@ -1,0 +1,91 @@
+# Click & collect
+
+Order online, pay in store, collect from the counter. This is a **demo** for now: sample items and
+prices, nothing is charged, and every order is marked DEMO. Live ordering waits for a dated,
+shop-approved collection price list.
+
+| Address | What it is |
+| --- | --- |
+| `/collect` (and `/order`, which redirects there) | The customer shop: basket, collection time, details, review |
+| `/collect/order/CODE` | The customer's order page. It updates as the shop works on the order |
+| `/admin` | The staff orders screen (staff PIN). New orders chime and pop up |
+| `/api/collect/...` | The API behind all of the above |
+
+None of these are linked from the main site, in the sitemap or indexed. `scripts/check-site.mjs`
+fails the build if that changes.
+
+## Modes: `COLLECT_MODE`
+
+| Value | What happens |
+| --- | --- |
+| `off` | Every address above answers 404 |
+| `preview` | The labelled demo |
+| `live` | Real ordering, but only once Redis is connected and an approved price list is in `src/data/collect/approved.ts`. Until then customers see "not ready" |
+
+Not set, it is **off on the live site** (cocolocal.co.uk) and **preview everywhere else** (Vercel
+preview links, local development). So merging this changes nothing on cocolocal.co.uk until someone
+sets `COLLECT_MODE` there.
+
+## What works with no set-up at all
+
+On a Vercel preview link, everything works with no keys: ordering, the order page, the staff
+screen (demo PIN **2468**), accepting, packing, Challenge 25 and the email preview. Without keys:
+
+- orders are kept in the server's memory, so they can disappear when Vercel restarts it;
+- emails and WhatsApp messages are logged on each order as "Not sent", with the reason. Staff can
+  still message the customer and the shop phone from the order with one tap (wa.me links).
+
+## Environment variables (Vercel → Settings → Environment Variables)
+
+Never put keys in the code or in chat. After adding or changing one, redeploy.
+
+| Variable | Needed for | Notes |
+| --- | --- | --- |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Saving orders | Added for you when you connect Upstash Redis in Vercel's Storage tab. `UPSTASH_REDIS_REST_URL`/`_TOKEN` also work |
+| `RESEND_API_KEY` | Emails | From resend.com. With the default sender, Resend only delivers to the email address the Resend account was made with, until a domain is verified |
+| `COLLECT_EMAIL_FROM` | Emails from your own domain | e.g. `Coco Local <orders@cocolocal.co.uk>` once that domain is verified in Resend |
+| `COLLECT_EMAIL_REPLY_TO` | Optional | Where customer replies go. Defaults to the shop email |
+| `COLLECT_SHOP_EMAIL` | Optional | Sends the shop a copy of every new order |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp alerts (Meta) | From developers.facebook.com → your app → WhatsApp → API Setup. Use the Phone number ID, not the number |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` | WhatsApp alerts (Twilio) | Alternative to Meta. Free trial accounts can't send custom text |
+| `COLLECT_SHOP_WHATSAPP` | Optional | Number that gets new-order alerts. Defaults to the shop phone, 07483 423869. `off` turns alerts off |
+| `COLLECT_STAFF_PIN` | Staff sign-in | 4 to 8 digits. Required on the live site. Preview links use 2468 if it isn't set |
+| `COLLECT_GATE_PASSWORD` | Optional | Asks customers for a password before they can see the shop. A demo on the live site is always locked: with this set, people with the password get in; without it, only signed-in staff do |
+| `COLLECT_SECRET` | Optional | Signs the staff and gate cookies. Falls back to `WHEEL_SECRET`, then to a key made from the Redis token |
+| `COLLECT_MODE` | Optional | See above |
+
+## WhatsApp: the 24-hour rule (Meta)
+
+Meta only delivers free-form messages, like the order alert, within **24 hours of the shop phone's
+last message to the WhatsApp business number**. If alerts stop arriving, send any message from the
+shop phone to that number and try again. The staff screen explains this when it happens.
+
+Meta's first access token lasts 24 hours. For anything longer, make a permanent one: in Meta's
+Business settings, add a System user (Admin), give it the app with full control, then Generate
+token with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions and
+"Never" as expiry. Put it in `WHATSAPP_TOKEN` and redeploy.
+
+"Sent" in the order's message log means the provider accepted the message. Meta can still drop it
+later, for example when the 24 hours have passed.
+
+## Trying it
+
+1. Open `/collect` on a preview link, add a few items (try the lager for Challenge 25), choose a
+   time and enter your own mobile and email.
+2. Open `/admin` in another tab or on another device, sign in with the PIN and turn on alerts.
+3. Accept, pack (tick, swap or mark items as unavailable), mark ready, then collected. The
+   customer's order page and emails follow each step.
+4. The gear icon on `/admin` shows what's set up and has test buttons for email and WhatsApp.
+
+## Turning it off
+
+Set `COLLECT_MODE=off` and redeploy, or revert the pull request. Nothing else on the site depends
+on it.
+
+## Before going live (not done yet)
+
+- A dated, shop-approved collection price list (per item: price, pack, availability, allergens) in
+  `src/data/collect/approved.ts`.
+- Redis connected, `COLLECT_STAFF_PIN` set, emails from the shop's own domain, a permanent WhatsApp
+  token.
+- Decisions still open in the brief: online payment, slot rules, no-shows, data retention.

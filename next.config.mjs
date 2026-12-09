@@ -22,6 +22,13 @@ const nextConfig = {
     return [
       { source: '/list/:path*', headers: noindex },
       { source: '/:path*', has: [{ type: 'host', value: LIST_HOST }], headers: noindex },
+      // Click & collect (preview demo, staff screen and API) is unlisted and never indexed.
+      { source: '/collect/:path*', headers: noindex },
+      { source: '/collect', headers: noindex },
+      { source: '/order', headers: noindex },
+      { source: '/admin/:path*', headers: noindex },
+      { source: '/admin', headers: noindex },
+      { source: '/api/collect/:path*', headers: noindex },
     ];
   },
 };
