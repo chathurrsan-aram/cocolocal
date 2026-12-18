@@ -4,6 +4,7 @@ export const shop = {
     phone: "07483 423869", telephone: "tel:+447483423869", email: "210cocolocal@gmail.com",
     facebook: "https://www.facebook.com/profile.php?id=61577283069366",
     instagram: "https://www.instagram.com/cocolocal_/",
+    deliveroo: "https://deliveroo.co.uk/menu/London/benfleet/coco-local",
     directions: "https://www.google.com/maps/dir/?api=1&destination=210+High+Road+South+Benfleet+SS7+5LD",
     hours: [
         { days: "Monday–Thursday", time: "7am–10pm", schema: ["Monday", "Tuesday", "Wednesday", "Thursday"], opens: "07:00", closes: "22:00" },
