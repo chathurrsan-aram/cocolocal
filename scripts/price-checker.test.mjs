@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_FEE, PICKUP_FEE, keptPerPound, deliverooMargin, shopMargin, breakdown, exactPriceForMargin, endIn9, niceUp,
-  keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent,
+  keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent, recommendPrice, niceDown, productRole,
 } from '../src/lib/price-checker/maths.ts';
 import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch } from '../src/lib/price-checker/model.ts';
 import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
@@ -209,4 +209,28 @@ test('no password on Vercel means the Vercel sign-in is the only lock', async ()
   assert.match(src, /Boolean\(env\.VERCEL_ENV\) && !\(env\.PRICE_CHECKER_PASSWORD/);
   const mw = await import('node:fs').then(fs => fs.readFileSync(new URL('../src/middleware.ts', import.meta.url), 'utf8'));
   assert.match(mw, /priceCheckerHostAllowed\(/, 'middleware keeps the checker off the custom domain');
+});
+
+test('recommended price changes by kind of product', () => {
+  const b = { cost: 1, vat: 0.2 };
+  assert.equal(niceDown(2.25), 2.19); assert.equal(niceDown(2.29), 2.29); assert.equal(niceDown(12.3), 11.99);
+  assert.equal(productRole('Alcohol'), 'alcohol'); assert.equal(productRole('Groceries & bakery', 'Magnum Tonic Wine 200 ml'), 'alcohol');
+  assert.equal(productRole('Groceries & bakery', 'Pringles Original 165 g'), 'impulse'); assert.equal(productRole('Soft drinks', 'Schweppes Ginger Ale 1 L'), 'impulse');
+  assert.equal(productRole('Milk & eggs', 'Müller Whole Milk 2 L'), 'basics');
+  const two = (a, c) => [{ price: a, shop: 'Co-op' }, { price: c, shop: 'Londis' }];
+  // basics match the cheapest rival (floor 10% over cost = £2.29)
+  const basic = recommendPrice({ ...b, category: 'Milk & eggs', current: 2.99, rivals: two(2.65, 3.2) });
+  assert.equal(basic.action, 'Lower'); assert.equal(basic.price, 2.59); assert.equal(basic.floor, 2.29);
+  // drinks & snacks: 5% under the typical rival, at most 5% above the cheapest; raises capped at 20%, 10% for Top 200
+  assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, rivals: two(2.8, 3.2) }).price, 2.69);
+  assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, topSeller: true, rivals: two(2.8, 3.2) }).price, 2.49);
+  assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, packPrice: 2, rivals: two(2.8, 3.2) }).action, 'Keep');
+  // a rival below our break-even is a promo: hold rather than chase
+  assert.equal(recommendPrice({ ...b, category: 'Alcohol', current: 2.49, rivals: two(1.4, 2.6) }).action, 'Hold');
+  // alcohol: within 5% of the cheapest and never above the typical rival
+  assert.equal(recommendPrice({ ...b, category: 'Alcohol', current: 3.49, rivals: two(2.7, 3.1) }).price, 2.79);
+  // no rival: typical margin for the kind of product; thin margin says check the cost
+  assert.equal(recommendPrice({ ...b, category: 'Milk & eggs', current: 3.49, rivals: [] }).price, 2.49);
+  assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, rivals: [] }).action, 'Check cost');
+  assert.equal(recommendPrice({ ...b, current: null, rivals: [] }), null);
 });

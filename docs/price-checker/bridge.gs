@@ -27,6 +27,8 @@ const PC = {
          sainsburys: 10, coop: 11, londis: 12, premier: 13, onNow: 14, final: 15, finalMargin: 16, note: 17 },
   approvedPriceHeader: 'Approved price',
   approvedOnHeader: 'Approved on',
+  recommendedHeader: 'Recommended price',
+  whyHeader: 'Why recommended',
   logTab: 'Price checker log',
   logHeaders: ['When', 'Tab', '#', 'Product', 'Action', 'Price before', 'Price after', 'Colour before', 'Note',
                'Approved price before', 'Approved on before'],
@@ -91,6 +93,7 @@ function doPost(e) {
       case 'list': return json_(list_());
       case 'approve': return json_(withLock_(function () { return approve_(body); }));
       case 'undo': return json_(withLock_(function () { return undo_(body); }));
+      case 'recommend': return json_(withLock_(function () { return recommend_(body); }));
       case 'photo': return json_(photo_(body));
       default: return json_({ ok: false, error: 'bad_action' });
     }
@@ -272,6 +275,50 @@ function photo_(b) {
 }
 
 // ---------- helpers ----------
+
+/** Fills "Recommended price" / "Why recommended" for every row the website sent (matched by # and product name;
+ *  rows not sent are cleared so nothing stale is left). Never touches the final price or any other column. */
+function recommend_(b) {
+  if (!b || !Array.isArray(b.rows)) return { ok: false, error: 'bad_request' };
+  const stamp = Utilities.formatDate(new Date(), sheet_().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
+  let written = 0;
+  PC.tabs.forEach(function (tabName) {
+    const sh = sheet_().getSheetByName(tabName);
+    if (!sh || sh.getLastRow() < PC.firstRow) return;
+    const want = {};
+    b.rows.forEach(function (r) { if (r && r.tab === tabName) want[Number(r.num)] = r; });
+    const n = sh.getLastRow() - PC.firstRow + 1;
+    const v = sh.getRange(PC.firstRow, 1, n, PC.col.product).getValues();
+    const priceCol = headerCol_(sh, PC.recommendedHeader, 110), whyCol = headerCol_(sh, PC.whyHeader, 360);
+    const prices = [], whys = [];
+    for (let i = 0; i < n; i++) {
+      const r = want[Number(v[i][0])];
+      const ok = r && String(v[i][PC.col.product - 1]).trim() === String(r.product).trim() && Number(r.price) >= PC.minPrice && Number(r.price) <= PC.maxPrice;
+      prices.push([ok ? Math.round(Number(r.price) * 100) / 100 : '']);
+      whys.push([ok ? String(r.why).slice(0, 400) : '']);
+      if (ok) written++;
+    }
+    sh.getRange(PC.firstRow, priceCol, n, 1).setValues(prices).setNumberFormat('£0.00');
+    sh.getRange(PC.firstRow, whyCol, n, 1).setValues(whys).setWrap(false);
+    sh.getRange(PC.headerRow, priceCol).setNote('From the price checker, ' + stamp + '. Competitor prices are dated checks, not live prices.');
+  });
+  log_([new Date(), '', '', '', 'Recommended prices written', '', '', '', written + ' rows', '', '']);
+  SpreadsheetApp.flush();
+  return { ok: true, written: written };
+}
+
+/** Finds a column by its header in row 4, or adds it after the last used column (never over anything you typed). */
+function headerCol_(sh, header, width) {
+  const lastCol = Math.max(sh.getLastColumn(), PC.col.note);
+  const head = sh.getRange(PC.headerRow, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  let col = head.indexOf(header) + 1;
+  if (col) return col;
+  col = sh.getLastColumn() + 1;
+  sh.getRange(PC.headerRow, col).setValue(header);
+  sh.getRange(PC.headerRow, PC.col.note).copyFormatToRange(sh, col, col, PC.headerRow, PC.headerRow);
+  sh.setColumnWidth(col, width);
+  return col;
+}
 
 function findRow_(tabName, num, product) {
   if (PC.tabs.indexOf(tabName) < 0) return { ok: false, error: 'bad_tab' };
