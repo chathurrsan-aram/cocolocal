@@ -194,3 +194,12 @@ test('similar alternatives are kept apart and never count as the cheapest same p
   const n = { shop: 'Co-op - Benfleet', platform: 'Deliveroo', item: 'Co-op Semi-Skimmed Milk 2.27L', size: '2.27L', price: 1.95, offer: '', match: 'Similar: x', exact: false, similar: true, url: '', checked: '', note: '', source: 'Your category capture', seen: '2026-12-18T17:17:00.000Z', historical: false, latest: true };
   assert.equal(comparable(n), false);
 });
+
+test('price checker only opens on vercel.app links on Vercel', async () => {
+  const { priceCheckerHostAllowed } = await import('../src/lib/price-checker/host.ts');
+  assert.equal(priceCheckerHostAllowed('cocolocal.co.uk', 'production'), false);
+  assert.equal(priceCheckerHostAllowed('www.cocolocal.co.uk', 'production'), false);
+  assert.equal(priceCheckerHostAllowed('cocolocal-git-main-team.vercel.app', 'production'), true);
+  assert.equal(priceCheckerHostAllowed('evil.vercel.app.example.com', 'production'), false);
+  assert.equal(priceCheckerHostAllowed('localhost:3100', undefined), true);
+});
