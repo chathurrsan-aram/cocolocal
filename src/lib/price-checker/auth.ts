@@ -20,7 +20,7 @@ export function isProduction(env: Record<string, string | undefined> = process.e
 export function authConfig(env: Record<string, string | undefined> = process.env): PcAuthConfig | null {
   const password = (env.PRICE_CHECKER_PASSWORD ?? '').trim();
   const secret = (env.PRICE_CHECKER_SECRET ?? '').trim() || (env.PRICE_SHEET_TOKEN ?? '').trim();
-  if (password.length >= 8 && secret.length >= 24) return { password, secret, sample: false };
+  if (password.length >= 4 && secret.length >= 24) return { password, secret, sample: false };
   if (isProduction(env)) return null;
   return { password: SAMPLE_PASSWORD, secret: 'sample-preview-secret-not-for-the-live-site', sample: true };
 }
