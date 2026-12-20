@@ -1,6 +1,6 @@
 // Joins the pricing sheet rows with the price checker data sheet (photos, pack prices, the Deliveroo export,
 // nearby shop prices) into the items the page shows. Pure, so it is tested in scripts/price-checker.test.mjs.
-import { DEFAULT_FEE, feeFromFormula } from './maths.ts';
+import { DEFAULT_FEE, feeFromFormula, recommendPrice } from './maths.ts';
 import type { ApprovalState, Board, DataRecord, FinalSource, Item, ListResponse, NearbyPrice, RowUpdate, Shop } from './types.ts';
 
 const YOURS = ['#fff3a3', '#ffff00', '#fff2cc', '#ffe599', '#ffd966', '#fff59d'];
@@ -159,4 +159,16 @@ export const comparable = (n: NearbyPrice) => n.exact && n.latest && /deliveroo/
  *  Other platforms (Premier on Just Eat) are shown for reference but not matched against. */
 export function cheapestExact(item: Pick<Item, 'nearby'>) {
   return item.nearby.filter(comparable).reduce<NearbyPrice | null>((best, n) => (!best || n.price < best.price ? n : best), null);
+}
+
+const shopName = (shop: string) => shop.split(/,| - /)[0].replace(/@.*$/, '').trim();
+
+/** The recommended price for one item (see recommendPrice in maths.ts), from its sheet price and the same-pack
+ *  Deliveroo rivals' newest prices. Used by the page and when writing the "Recommended price" column. */
+export function recommendFor(item: Item, fee: number) {
+  return recommendPrice({
+    current: item.final ?? item.deliveroo?.price ?? null, cost: item.cost, vat: item.vat, fee,
+    category: item.category, product: item.product, topSeller: /top 200/i.test(item.tab), packPrice: item.packPrice,
+    rivals: item.nearby.filter(comparable).map(n => ({ price: n.price, shop: shopName(n.shop) })),
+  });
 }

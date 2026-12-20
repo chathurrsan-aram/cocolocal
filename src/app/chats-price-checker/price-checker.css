@@ -254,3 +254,10 @@ body:has(.pc-root) { background:#f4efe6 }
 .pc-similar { margin-top:18px; padding-top:14px; border-top:1px dashed var(--line, #d9dbe6) }
 .pc-similar h4 { margin:0; font-size:1rem; display:flex; align-items:center; gap:8px }
 .pc-table-similar tbody tr { background:repeating-linear-gradient(135deg, transparent 0 10px, rgba(180,120,0,.035) 10px 20px) }
+
+.pc-rec { display:grid; gap:6px; margin:12px 0; padding:12px 14px; border-radius:14px; border:2px solid var(--pc-good); background:var(--pc-good-soft) }
+.pc-rec > div { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap }
+.pc-rec-label { font-size:.78rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em }
+.pc-rec-price { font-size:1.5rem }
+.pc-rec-margin { font-size:.88rem; font-weight:600 }
+.pc-rec .pc-btn { justify-self:start }

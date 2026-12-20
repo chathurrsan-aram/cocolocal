@@ -97,3 +97,101 @@ export function parsePrice(text: string) {
 
 export const money = (n: number | null | undefined) => (ok(n) ? `£${n.toFixed(2)}` : '–');
 export const percent = (n: number | null | undefined, digits = 0) => (ok(n) ? `${(n * 100).toFixed(digits)}%` : '–');
+
+// ---------- recommended price ----------
+// One rule per kind of product (20 Dec), using every same-pack Deliveroo rival price seen, not just the cheapest:
+//   Everyday basics (milk, bread, groceries, chilled, frozen, household, health, pets): people compare these, so
+//     match the cheapest rival; may go down to 10% over cost because they bring the order in.
+//   Drinks and snacks (soft drinks, energy, confectionery, crisps, ice cream): bought on impulse; sit 5% under the
+//     typical (median) rival and no more than 5% above the cheapest. Most are well under rivals, so the raises are here.
+//   Alcohol: supermarket rivals run member and multibuy prices, often below our break-even, so stay within 5% of the
+//     cheapest and never above the typical rival rather than chasing promos.
+// Always: at least 15% over cost and 10p profit (10% for basics), raises capped at 20% a step (10% for Top 200
+// sellers), never raise a price-marked pack, and changes under 10p are left alone.
+// No rival seen: aim for a typical margin for the kind of product (basics 20%, drinks/snacks 35%, alcohol 25%) and
+// only move when the price is well off it.
+
+/** Rounds down to the draft's price endings: x.x9 under £10, then .49 or .99. */
+export function niceDown(price: number) {
+  if (price >= 10) return cents(Math.floor((price + 0.01) * 2 + 1e-9) / 2 - 0.01);
+  return cents(Math.floor((price - 0.09) * 10 + 1e-9) / 10 + 0.09);
+}
+
+export type ProductRole = 'basics' | 'impulse' | 'alcohol';
+export function productRole(category: string, product = ''): ProductRole {
+  if (/alcohol|beer|wine|spirit|cider/i.test(category)) return 'alcohol';
+  if (/\b(wine|vodka|gin|rum|whisky|whiskey|brandy|lager|beer|cider|ale|stout|prosecco)\b/i.test(product) && !/ginger (ale|beer)|root beer/i.test(product)) return 'alcohol';
+  if (/soft drink|energy|confection|snack|crisp|sweet|chocolate/i.test(category)) return 'impulse';
+  // Treats filed under groceries or frozen on Deliveroo (Pringles, ice cream) behave like snacks.
+  if (/crisps?\b|pringles|chocolate|ice cream|cornetto|magnum|\bsweets?\b|biscuits?\b|cookies?\b|frappuccino|\bdrinks?\b|juice|\bwater\b|cola\b/i.test(product)) return 'impulse';
+  return 'basics';
+}
+export const ROLE_LABEL: Record<ProductRole, string> = { basics: 'Everyday basics', impulse: 'Drinks & snacks', alcohol: 'Alcohol' };
+const ROLE = {
+  basics: { minMargin: 0.1, noRivalMargin: 0.2 },
+  impulse: { minMargin: 0.15, noRivalMargin: 0.35 },
+  alcohol: { minMargin: 0.15, noRivalMargin: 0.25 },
+} as const;
+
+export type RecommendAction = 'Lower' | 'Raise' | 'Keep' | 'Hold' | 'Check cost';
+export interface Recommendation { price: number; action: RecommendAction; why: string; floor: number; role: ProductRole }
+
+const median = (xs: number[]) => { const a = [...xs].sort((x, y) => x - y); const h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+
+export function recommendPrice(input: {
+  current: number | null; cost: number | null; vat: number | null; fee?: number; category?: string; product?: string; topSeller?: boolean;
+  rivals: Array<{ price: number; shop: string }>; packPrice?: number | null;
+}): Recommendation | null {
+  const { current: L, cost: c } = input;
+  const fee = input.fee ?? DEFAULT_FEE;
+  if (!ok(L) || !ok(c) || !(c > 0)) return null;
+  const k = keptPerPound(input.vat ?? 0, fee);
+  if (!(k > 0)) return null;
+  const role = productRole(input.category ?? '', input.product ?? '');
+  const cfg = ROLE[role];
+  const floor = niceUp(Math.max(c * (1 + cfg.minMargin), c + 0.1) / k);
+  const breakEven = c / k;
+  const m = (L * k - c) / c;
+  const pm = ok(input.packPrice ?? null);
+  const maxRaise = input.topSeller ? 0.1 : 0.2;
+  const done = (price: number, why: string): Recommendation => {
+    const p = cents(price);
+    const action: RecommendAction = p < L - 0.004 ? 'Lower' : p > L + 0.004 ? 'Raise' : 'Keep';
+    return { price: p, action, why, floor, role };
+  };
+  const rivals = input.rivals.filter(r => ok(r.price) && r.price > 0);
+
+  if (!rivals.length) {
+    const target = niceUp((c * (1 + cfg.noRivalMargin)) / k);
+    if (m < cfg.minMargin) return { ...done(L, `Only ${Math.round(m * 100)}% over cost and no rival price seen: check the cost before anything else.`), action: 'Check cost' };
+    if (target <= L - 0.15) return done(target, `No same-pack rival price seen. ${Math.round(m * 100)}% over cost is high for ${ROLE_LABEL[role].toLowerCase()}; about ${Math.round(cfg.noRivalMargin * 100)}% is typical.`);
+    return done(L, `No same-pack rival price seen, and the margin (${Math.round(m * 100)}%) is reasonable for ${ROLE_LABEL[role].toLowerCase()}.`);
+  }
+
+  const cheapest = rivals.reduce((a, b) => (b.price < a.price ? b : a));
+  const mid = median(rivals.map(r => r.price));
+  const ch = cheapest.price, who = cheapest.shop;
+  const seen = rivals.length > 1 ? `cheapest ${who} ${money(ch)}, typical ${money(mid)} across ${rivals.length} shops` : `${who} ${money(ch)}`;
+
+  let target: number, aim: string;
+  if (role === 'basics') { target = niceDown(ch); aim = 'match the cheapest rival'; }
+  else if (role === 'impulse') { target = niceDown(Math.min(ch * 1.05, mid * 0.95)); aim = 'sit 5% under the typical rival, at most 5% above the cheapest'; }
+  else { target = niceDown(Math.min(ch * 1.05, mid)); aim = 'stay within 5% of the cheapest, never above the typical rival'; }
+
+  if (target < floor) {
+    if (ch < breakEven * 1.02) {
+      const p = L > mid && mid >= floor ? niceDown(mid) : L;
+      return { ...done(p, `${who} at ${money(ch)} is below what it costs us to sell it (${money(breakEven)}): likely a promo or member price, don't chase it.${p < L ? ' Come down to the typical rival price instead.' : ''} (${seen})`), action: p < L ? 'Lower' : 'Hold' };
+    }
+    target = floor;
+    aim += `, but no lower than ${Math.round(cfg.minMargin * 100)}% over cost`;
+  }
+  if (target > L) {
+    if (pm) return done(L, `Rivals are dearer (${seen}), but it's a price-marked pack, so no raise.`);
+    target = Math.min(target, niceDown(L * (1 + maxRaise) + 0.005));
+    if (target < L) target = L;
+  }
+  if (Math.abs(target - L) < 0.1) return done(L, `Already about right. ${ROLE_LABEL[role]}: ${aim} (${seen}).`);
+  const capped = target > L && target >= niceDown(L * (1 + maxRaise) + 0.005) - 0.004;
+  return done(target, `${ROLE_LABEL[role]}: ${aim} (${seen}).${capped ? ` Raise held to ${Math.round(maxRaise * 100)}% in one go${input.topSeller ? ' for a Top 200 seller' : ''}.` : ''}`);
+}

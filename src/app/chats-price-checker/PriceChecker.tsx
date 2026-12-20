@@ -2,8 +2,8 @@
 // Chat's Deliveroo price checker: one item at a time, type a price and see the margin as you type,
 // then approve it into the pricing sheet. It never changes anything on Deliveroo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent } from '@/lib/price-checker/maths';
-import { applyUpdate, cheapestExact, comparable } from '@/lib/price-checker/model';
+import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent, ROLE_LABEL } from '@/lib/price-checker/maths';
+import { applyUpdate, cheapestExact, comparable, recommendFor } from '@/lib/price-checker/model';
 import type { Board, Item, NearbyPrice, RowUpdate } from '@/lib/price-checker/types';
 
 type Filter = 'review' | 'approved' | 'changed' | 'all';
@@ -226,6 +226,21 @@ export default function PriceChecker() {
     }
   };
 
+  const [writingRecs, setWritingRecs] = useState(false);
+  const writeRecs = async () => {
+    setWritingRecs(true);
+    try {
+      const res = await fetch('/api/price-checker/recommend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
+      if (j.ok) setToast({ kind: 'ok', text: `Recommended prices written to your sheet for ${j.written} items (columns “Recommended price” and “Why recommended”). Your final prices weren’t changed.` });
+      else setToast({ kind: 'bad', text: ERRORS[j.error] ?? j.message ?? 'Couldn’t write the recommended prices. Try again.' });
+    } catch {
+      setToast({ kind: 'bad', text: ERRORS.unreachable });
+    } finally {
+      setWritingRecs(false);
+    }
+  };
+
   const undo = async (target: Item) => {
     setSaving(target.key);
     try {
@@ -306,6 +321,7 @@ export default function PriceChecker() {
           <div className="pc-bar"><span style={{ width: `${(progress * 100).toFixed(1)}%` }} /></div>
         </div>
         <div className="pc-top-actions">
+          <button className="pc-btn pc-btn-ghost" onClick={writeRecs} disabled={writingRecs || board.mode === 'demo'} title="Fills the Recommended price and Why recommended columns in your sheet. Doesn’t change your final prices or Deliveroo.">{writingRecs ? 'Writing…' : 'Put recommended prices in the sheet'}</button>
           <button className="pc-btn pc-btn-ghost" onClick={() => load()} disabled={loading} aria-label="Read the sheet again">{loading ? 'Reading…' : 'Refresh'}</button>
           <form method="post" action="/api/price-checker/logout"><button className="pc-btn pc-btn-ghost" type="submit">Sign out</button></form>
         </div>
@@ -405,6 +421,7 @@ function ItemCard(props: {
   const typedDiffers = price !== null && item.final !== null && Math.abs(price - item.final) > 0.004;
   const aboveLabel = price !== null && item.packPrice !== null && price > item.packPrice + 0.004;
   const tone = marginTone(margin);
+  const rec = recommendFor(item, fee);
 
   const picks: Array<{ label: string; price: number; hint: string }> = [];
   if (ex10) picks.push({ label: '10% margin', price: ex10.nice, hint: `lowest £${ex10.exact.toFixed(2)}` });
@@ -470,6 +487,18 @@ function ItemCard(props: {
           )}
           {aboveLabel && <p className="pc-small pc-warn-text">This is above the {money(item.packPrice)} printed on the pack.</p>}
           {cheapest && price !== null && <p className="pc-small pc-muted">{price <= cheapest.price + 0.004 ? 'At or below' : `${percent((price - cheapest.price) / cheapest.price)} above`} the cheapest same pack seen nearby ({shortShop(cheapest.shop)} {money(cheapest.price)}, {seenLabel(cheapest)}, {cheapest.historical ? 'historical check' : cheapest.source.toLowerCase()}).</p>}
+
+          {rec && (
+            <div className="pc-rec" aria-label="Recommended price">
+              <div>
+                <span className="pc-rec-label">Recommended</span>
+                <strong className="pc-rec-price">{money(rec.price)}</strong>
+                <span className={`pc-rec-margin pc-tone-${marginTone(deliverooMargin(rec.price, item.cost, item.vat, fee))}`}>{percent(deliverooMargin(rec.price, item.cost, item.vat, fee))} margin · {rec.action} · {ROLE_LABEL[rec.role]}</span>
+              </div>
+              <p className="pc-small">{rec.why} {cheapest ? `Rival prices are dated checks (cheapest seen ${seenLabel(cheapest)}), not live prices.` : ''}</p>
+              <button className="pc-btn pc-btn-soft" onClick={() => setText(rec.price.toFixed(2))}>Use {money(rec.price)}</button>
+            </div>
+          )}
 
           <PriceLine item={item} fee={fee} price={price} onPick={p => setText(p.toFixed(2))} breakEven={breakEven?.exact ?? null} p10={ex10?.exact ?? null} p20={ex20?.exact ?? null} />
 

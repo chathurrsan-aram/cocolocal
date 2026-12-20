@@ -102,3 +102,12 @@ export async function photo(id: string): Promise<{ type: string; bytes: Buffer }
   const res = await call<{ type: string; data: string }>('photo', { id }, 20000);
   return { type: res.type, bytes: Buffer.from(res.data, 'base64') };
 }
+
+export interface RecommendRow { tab: string; num: number; product: string; price: number; why: string }
+
+/** Writes the "Recommended price" / "Why recommended" columns. Never touches the final price column or Deliveroo. */
+export async function writeRecommendations(rows: RecommendRow[]): Promise<number> {
+  if (sampleMode()) return rows.length;
+  const r = await call<{ ok: true; written: number }>('recommend', { rows }, 55000);
+  return r.written;
+}
