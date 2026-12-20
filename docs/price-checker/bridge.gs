@@ -47,8 +47,15 @@ function setup() {
   // Touch the services once so Google asks for permission now, not on the first website call.
   DriveApp.getFolderById(PHOTO_FOLDER_ID).getName();
   DriveApp.getFolderById(DATA_FOLDER_ID).getName();
+  props.setProperty('SHEET_ID', SpreadsheetApp.getActive().getId());   // web-app calls have no active sheet
   SpreadsheetApp.getActive().getName();
   Logger.log('PRICE_SHEET_TOKEN (copy into Vercel, keep it private): ' + token);
+}
+
+/** The pricing sheet. A web app has no "active" spreadsheet, so setup() stores its id. */
+function sheet_() {
+  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
 }
 
 /** Run from the editor to switch the website link off at once (old token stops working). Run setup() for a new one. */
@@ -80,7 +87,7 @@ function doPost(e) {
 // ---------- read ----------
 
 function list_() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = sheet_();
   const rows = [];
   PC.tabs.forEach(function (tabName) {
     const sh = ss.getSheetByName(tabName);
@@ -186,7 +193,7 @@ function approve_(b) {
   }
   const colourBefore = String(cell.getBackground() || '').toLowerCase();
   const when = new Date();
-  const stamp = Utilities.formatDate(when, SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
+  const stamp = Utilities.formatDate(when, sheet_().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
   cell.setValue(price).setBackground(PC.yours);
   appendNote_(cell, 'Approved £' + price.toFixed(2) + ' on the price checker, ' + stamp + '. Was ' + (before === null ? 'blank' : '£' + before.toFixed(2)) + '.');
   const ap = approvalCols_(sh, true);
@@ -205,7 +212,7 @@ function undo_(b) {
   if (!found.ok) return found;
   const sh = found.sheet, r = found.row;
   const ap = approvalCols_(sh, false);
-  const log = SpreadsheetApp.getActive().getSheetByName(PC.logTab);
+  const log = sheet_().getSheetByName(PC.logTab);
   if (!ap || !log || log.getLastRow() < 2) return { ok: false, error: 'nothing_to_undo' };
   const entries = log.getRange(2, 1, log.getLastRow() - 1, PC.logHeaders.length).getValues();
   let last = null;
@@ -215,12 +222,13 @@ function undo_(b) {
   }
   if (!last || last[4] !== 'Approved') return { ok: false, error: 'nothing_to_undo' };
   const cell = sh.getRange(r, PC.col.final);
+  if (cell.getFormula()) return { ok: false, error: 'formula', message: 'The final price cell has a formula in the sheet.' };
   const now = num_(cell.getValue());
   if (!nearly_(now, num_(last[6]))) return { ok: false, error: 'changed', current: now };
   const before = num_(last[5]);
   if (before === null) cell.clearContent(); else cell.setValue(before);
   cell.setBackground(last[7] ? String(last[7]) : null);
-  const stamp = Utilities.formatDate(new Date(), SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
+  const stamp = Utilities.formatDate(new Date(), sheet_().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
   appendNote_(cell, 'Approval undone on the price checker, ' + stamp + '. Back to ' + (before === null ? 'blank' : '£' + before.toFixed(2)) + '.');
   // Put back the approval this one replaced (if any), so an earlier approval is not lost.
   if (last[9] === '' || last[9] === null) sh.getRange(r, ap.price).clearContent(); else sh.getRange(r, ap.price).setValue(last[9]);
@@ -252,7 +260,7 @@ function photo_(b) {
 
 function findRow_(tabName, num, product) {
   if (PC.tabs.indexOf(tabName) < 0) return { ok: false, error: 'bad_tab' };
-  const sh = SpreadsheetApp.getActive().getSheetByName(tabName);
+  const sh = sheet_().getSheetByName(tabName);
   if (!sh || sh.getLastRow() < PC.firstRow) return { ok: false, error: 'bad_tab' };
   const n = sh.getLastRow() - PC.firstRow + 1;
   const v = sh.getRange(PC.firstRow, 1, n, PC.col.product).getValues();
@@ -307,7 +315,7 @@ function approvalCols_(sh, create) {
 }
 
 function log_(row) {
-  const ss = SpreadsheetApp.getActive();
+  const ss = sheet_();
   let log = ss.getSheetByName(PC.logTab);
   if (!log) {
     log = ss.insertSheet(PC.logTab);
@@ -324,7 +332,7 @@ function appendNote_(cell, text) {
 }
 
 function withLock_(fn) {
-  const lock = LockService.getDocumentLock();
+  const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
   try { return fn(); } finally { lock.releaseLock(); }
 }
