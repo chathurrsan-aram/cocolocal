@@ -1,5 +1,6 @@
 // Talks to the Apps Script link inside the pricing sheet (docs/price-checker/bridge.gs).
-// PRICE_SHEET_URL is the web app's /exec address, PRICE_SHEET_TOKEN the secret setup() printed.
+// PRICE_SHEET_URL is the web app's /exec address, PRICE_SHEET_TOKEN the secret setup() printed
+// (optional: with openWithoutKey() run in the script, the /exec address alone is the lock).
 // Without them the live site says "not set up"; preview links and local runs show sample data instead.
 import { isProduction } from './auth.ts';
 import { buildBoard } from './model.ts';
@@ -13,7 +14,7 @@ export class BridgeError extends Error {
 export function bridgeConfig(env: Record<string, string | undefined> = process.env) {
   const url = (env.PRICE_SHEET_URL ?? '').trim();
   const token = (env.PRICE_SHEET_TOKEN ?? '').trim();
-  if (!url || !token) return null;
+  if (!url) return null;
   try {
     const u = new URL(url);
     const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
@@ -33,7 +34,7 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}, ti
     const res = await fetch(cfg.url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ ...payload, action, token: cfg.token }),
+      body: JSON.stringify(cfg.token ? { ...payload, action, token: cfg.token } : { ...payload, action }),
       redirect: 'follow',
       cache: 'no-store',
       signal: ctrl.signal,
