@@ -44,6 +44,7 @@ function setup() {
     token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
     props.setProperty('TOKEN', token);
   }
+  props.deleteProperty('OPEN');   // setup() always means: use the key
   // Touch the services once so Google asks for permission now, not on the first website call.
   DriveApp.getFolderById(PHOTO_FOLDER_ID).getName();
   DriveApp.getFolderById(DATA_FOLDER_ID).getName();
@@ -60,8 +61,20 @@ function sheet_() {
 
 /** Run from the editor to switch the website link off at once (old token stops working). Run setup() for a new one. */
 function revokeToken() {
-  PropertiesService.getScriptProperties().deleteProperty('TOKEN');
-  Logger.log('Token removed. The website can no longer read or write this sheet.');
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('TOKEN');
+  props.deleteProperty('OPEN');
+  Logger.log('Link switched off. The website can no longer read or write this sheet.');
+}
+
+/** Run from the editor to drop the key (Chat's choice, 20 Dec): the web app's private /exec address becomes
+ *  the only lock, so anyone holding that address can read and change the sheet. revokeToken() switches it off. */
+function openWithoutKey() {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('SHEET_ID', SpreadsheetApp.getActive().getId());
+  props.deleteProperty('TOKEN');
+  props.setProperty('OPEN', 'yes');
+  Logger.log('Key removed. The website can read and write this sheet with the web app address alone.');
 }
 
 function doGet() { return json_({ ok: false, error: 'locked' }); }
@@ -69,8 +82,10 @@ function doGet() { return json_({ ok: false, error: 'locked' }); }
 function doPost(e) {
   let body;
   try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
-  const token = PropertiesService.getScriptProperties().getProperty('TOKEN');
-  if (!token || !body || typeof body.token !== 'string' || !same_(body.token, token)) return json_({ ok: false, error: 'locked' });
+  const props = PropertiesService.getScriptProperties();
+  const open = props.getProperty('OPEN') === 'yes';
+  const token = props.getProperty('TOKEN');
+  if (!body || (!open && (!token || typeof body.token !== 'string' || !same_(body.token, token)))) return json_({ ok: false, error: 'locked' });
   try {
     switch (body.action) {
       case 'list': return json_(list_());
