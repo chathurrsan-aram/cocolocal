@@ -203,3 +203,10 @@ test('price checker only opens on vercel.app links on Vercel', async () => {
   assert.equal(priceCheckerHostAllowed('evil.vercel.app.example.com', 'production'), false);
   assert.equal(priceCheckerHostAllowed('localhost:3100', undefined), true);
 });
+
+test('no password on Vercel means the Vercel sign-in is the only lock', async () => {
+  const src = await import('node:fs').then(fs => fs.readFileSync(new URL('../src/lib/price-checker/session.ts', import.meta.url), 'utf8'));
+  assert.match(src, /Boolean\(env\.VERCEL_ENV\) && !\(env\.PRICE_CHECKER_PASSWORD/);
+  const mw = await import('node:fs').then(fs => fs.readFileSync(new URL('../src/middleware.ts', import.meta.url), 'utf8'));
+  assert.match(mw, /priceCheckerHostAllowed\(/, 'middleware keeps the checker off the custom domain');
+});
