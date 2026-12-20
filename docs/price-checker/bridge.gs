@@ -1,0 +1,342 @@
+/**
+ * Coco Local price checker: the link between cocolocal.co.uk/chats-price-checker and the pricing sheet.
+ *
+ * Paste this into Extensions > Apps Script of "Coco Local - Deliveroo prices, first draft (14 Dec 2026) + competitors 18 Dec",
+ * fill in the two folder ids below, run setup() once, then Deploy > New deployment > Web app
+ * (Execute as: Me, Who has access: Anyone). Full steps: docs/price-checker.md.
+ *
+ * What it can do, and nothing else:
+ *  - read the "Top 200" and "Other live items" tabs (values, the yellow/orange colour of the final price, notes)
+ *  - when you press Approve on the website: write that one price into column O of that one row (yellow, like
+ *    your own prices), note the old price on the cell, fill "Approved price" / "Approved on", and log it
+ *  - undo your last approval of a row, putting the old price and colour back
+ *  - read the newest "Coco Local - Price checker data" sheet (photos, barcodes, nearby shop prices)
+ *  - return a packshot photo, only from the product photo folder
+ * Every call needs the secret token made by setup(). Without it the script answers "locked" and shows nothing.
+ * It never touches Deliveroo.
+ */
+
+const PHOTO_FOLDER_ID = 'PASTE_PHOTO_FOLDER_ID';   // "Coco Local Deliveroo product photos" (files named "<barcode> - <name>.jpg")
+const DATA_FOLDER_ID = 'PASTE_MAIN_FOLDER_ID';     // the Coco Local folder that holds "Coco Local - Price checker data (...)"
+
+const PC = {
+  tabs: ['Top 200', 'Other live items'],
+  headerRow: 4,
+  firstRow: 5,
+  col: { num: 1, product: 2, cost: 3, costFrom: 4, vat: 5, shop: 6, shopMargin: 7, marginAtShop: 8, keepPrice: 9,
+         sainsburys: 10, coop: 11, londis: 12, premier: 13, onNow: 14, final: 15, finalMargin: 16, note: 17 },
+  approvedPriceHeader: 'Approved price',
+  approvedOnHeader: 'Approved on',
+  logTab: 'Price checker log',
+  logHeaders: ['When', 'Tab', '#', 'Product', 'Action', 'Price before', 'Price after', 'Colour before', 'Note',
+               'Approved price before', 'Approved on before'],
+  dataPrefix: 'Coco Local - Price checker data',
+  yours: '#fff3a3',   // the yellow your own prices already use
+  minPrice: 0.05,
+  maxPrice: 500,
+};
+
+/** Run once from the editor. Makes the secret token and shows it in the execution log. */
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+  let token = props.getProperty('TOKEN');
+  if (!token) {
+    token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    props.setProperty('TOKEN', token);
+  }
+  // Touch the services once so Google asks for permission now, not on the first website call.
+  DriveApp.getFolderById(PHOTO_FOLDER_ID).getName();
+  DriveApp.getFolderById(DATA_FOLDER_ID).getName();
+  SpreadsheetApp.getActive().getName();
+  Logger.log('PRICE_SHEET_TOKEN (copy into Vercel, keep it private): ' + token);
+}
+
+/** Run from the editor to switch the website link off at once (old token stops working). Run setup() for a new one. */
+function revokeToken() {
+  PropertiesService.getScriptProperties().deleteProperty('TOKEN');
+  Logger.log('Token removed. The website can no longer read or write this sheet.');
+}
+
+function doGet() { return json_({ ok: false, error: 'locked' }); }
+
+function doPost(e) {
+  let body;
+  try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
+  const token = PropertiesService.getScriptProperties().getProperty('TOKEN');
+  if (!token || !body || typeof body.token !== 'string' || !same_(body.token, token)) return json_({ ok: false, error: 'locked' });
+  try {
+    switch (body.action) {
+      case 'list': return json_(list_());
+      case 'approve': return json_(withLock_(function () { return approve_(body); }));
+      case 'undo': return json_(withLock_(function () { return undo_(body); }));
+      case 'photo': return json_(photo_(body));
+      default: return json_({ ok: false, error: 'bad_action' });
+    }
+  } catch (err) {
+    return json_({ ok: false, error: 'script_error', message: String(err && err.message || err).slice(0, 300) });
+  }
+}
+
+// ---------- read ----------
+
+function list_() {
+  const ss = SpreadsheetApp.getActive();
+  const rows = [];
+  PC.tabs.forEach(function (tabName) {
+    const sh = ss.getSheetByName(tabName);
+    if (!sh) return;
+    const last = sh.getLastRow();
+    if (last < PC.firstRow) return;
+    const n = last - PC.firstRow + 1;
+    const ap = approvalCols_(sh, false);
+    const width = Math.max(PC.col.note, ap ? Math.max(ap.price, ap.on) : PC.col.note);
+    const vals = sh.getRange(PC.firstRow, 1, n, width).getValues();
+    const bg = sh.getRange(PC.firstRow, PC.col.final, n, 1).getBackgrounds();
+    const notes = sh.getRange(PC.firstRow, PC.col.onNow, n, 2).getNotes();
+    const formulas = sh.getRange(PC.firstRow, PC.col.final, n, 1).getFormulas();
+    for (let i = 0; i < n; i++) {
+      const v = vals[i];
+      if (!v[PC.col.product - 1] || num_(v[PC.col.num - 1]) === null) continue;
+      rows.push({
+        tab: tabName,
+        row: PC.firstRow + i,
+        num: num_(v[PC.col.num - 1]),
+        product: String(v[PC.col.product - 1]).trim(),
+        cost: num_(v[PC.col.cost - 1]),
+        costFrom: str_(v[PC.col.costFrom - 1]),
+        vat: num_(v[PC.col.vat - 1]),
+        shop: num_(v[PC.col.shop - 1]),
+        shopMargin: num_(v[PC.col.shopMargin - 1]),
+        marginAtShop: num_(v[PC.col.marginAtShop - 1]),
+        keepPrice: num_(v[PC.col.keepPrice - 1]),
+        sheetCompetitors: {
+          sainsburys: num_(v[PC.col.sainsburys - 1]), coop: num_(v[PC.col.coop - 1]),
+          londis: num_(v[PC.col.londis - 1]), premier: num_(v[PC.col.premier - 1])
+        },
+        onNow: num_(v[PC.col.onNow - 1]),
+        onNowNote: notes[i][0] || '',
+        final: num_(v[PC.col.final - 1]),
+        finalColour: String(bg[i][0] || '').toLowerCase(),
+        finalNote: notes[i][1] || '',
+        finalIsFormula: Boolean(formulas[i][0]),
+        finalMargin: num_(v[PC.col.finalMargin - 1]),
+        draftNote: str_(v[PC.col.note - 1]),
+        approvedPrice: ap ? num_(v[ap.price - 1]) : null,
+        approvedOn: ap ? iso_(v[ap.on - 1]) : null
+      });
+    }
+  });
+  const top = ss.getSheetByName(PC.tabs[0]);
+  const file = DriveApp.getFileById(ss.getId());
+  return {
+    ok: true,
+    sheet: { name: ss.getName(), url: ss.getUrl(), updated: file.getLastUpdated().toISOString(), timeZone: ss.getSpreadsheetTimeZone() },
+    formulas: top ? {
+      finalMargin: top.getRange(PC.firstRow, PC.col.finalMargin).getFormula(),
+      shopMargin: top.getRange(PC.firstRow, PC.col.shopMargin).getFormula(),
+      keepPrice: top.getRange(PC.firstRow, PC.col.keepPrice).getFormula()
+    } : null,
+    rows: rows,
+    data: readData_(),
+    servedAt: new Date().toISOString()
+  };
+}
+
+/** The newest "Coco Local - Price checker data (...)" Google Sheet in the Coco Local folder. */
+function readData_() {
+  const folder = DriveApp.getFolderById(DATA_FOLDER_ID);
+  const it = folder.searchFiles("title contains '" + PC.dataPrefix + "' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  let best = null;
+  while (it.hasNext()) {
+    const f = it.next();
+    if (f.getName().indexOf(PC.dataPrefix) !== 0) continue;
+    if (!best || f.getDateCreated() > best.getDateCreated()) best = f;
+  }
+  if (!best) return null;
+  const ss = SpreadsheetApp.openById(best.getId());
+  const tab = function (name) {
+    const sh = ss.getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return [];
+    const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
+    const head = v[0].map(String);
+    return v.slice(1).filter(function (r) { return r.join('') !== ''; }).map(function (r) {
+      const o = {};
+      head.forEach(function (h, i) { o[h] = r[i] instanceof Date ? r[i].toISOString() : r[i]; });
+      return o;
+    });
+  };
+  return { name: best.getName(), url: best.getUrl(), created: best.getDateCreated().toISOString(),
+           items: tab('Items'), nearby: tab('Nearby prices'), shops: tab('Shops') };
+}
+
+// ---------- write ----------
+
+function approve_(b) {
+  const price = Math.round(Number(b.price) * 100) / 100;
+  if (!(price >= PC.minPrice && price <= PC.maxPrice)) return { ok: false, error: 'bad_price' };
+  const found = findRow_(b.tab, b.num, b.product);
+  if (!found.ok) return found;
+  const sh = found.sheet, r = found.row;
+  const cell = sh.getRange(r, PC.col.final);
+  if (cell.getFormula()) return { ok: false, error: 'formula', message: 'The final price cell has a formula in the sheet.' };
+  const before = num_(cell.getValue());
+  // expected = the price the website showed. null means it showed a blank cell.
+  if (b.expected !== undefined && !nearly_(before, b.expected === null ? null : Number(b.expected))) {
+    return { ok: false, error: 'changed', current: before };
+  }
+  const colourBefore = String(cell.getBackground() || '').toLowerCase();
+  const when = new Date();
+  const stamp = Utilities.formatDate(when, SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
+  cell.setValue(price).setBackground(PC.yours);
+  appendNote_(cell, 'Approved £' + price.toFixed(2) + ' on the price checker, ' + stamp + '. Was ' + (before === null ? 'blank' : '£' + before.toFixed(2)) + '.');
+  const ap = approvalCols_(sh, true);
+  const apPriceCell = sh.getRange(r, ap.price), apOnCell = sh.getRange(r, ap.on);
+  const approvedBefore = apPriceCell.getValue(), approvedOnBefore = apOnCell.getValue();
+  apPriceCell.setValue(price).setNumberFormat('£0.00');
+  apOnCell.setValue(when).setNumberFormat('d mmm yyyy hh:mm');
+  log_([when, sh.getName(), b.num, found.product, 'Approved', before, price, colourBefore, b.note ? String(b.note).slice(0, 300) : '',
+        approvedBefore, approvedOnBefore]);
+  SpreadsheetApp.flush();
+  return { ok: true, row: readRow_(sh, r) };
+}
+
+function undo_(b) {
+  const found = findRow_(b.tab, b.num, b.product);
+  if (!found.ok) return found;
+  const sh = found.sheet, r = found.row;
+  const ap = approvalCols_(sh, false);
+  const log = SpreadsheetApp.getActive().getSheetByName(PC.logTab);
+  if (!ap || !log || log.getLastRow() < 2) return { ok: false, error: 'nothing_to_undo' };
+  const entries = log.getRange(2, 1, log.getLastRow() - 1, PC.logHeaders.length).getValues();
+  let last = null;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e[1] === sh.getName() && Number(e[2]) === Number(b.num)) { last = e; break; }
+  }
+  if (!last || last[4] !== 'Approved') return { ok: false, error: 'nothing_to_undo' };
+  const cell = sh.getRange(r, PC.col.final);
+  const now = num_(cell.getValue());
+  if (!nearly_(now, num_(last[6]))) return { ok: false, error: 'changed', current: now };
+  const before = num_(last[5]);
+  if (before === null) cell.clearContent(); else cell.setValue(before);
+  cell.setBackground(last[7] ? String(last[7]) : null);
+  const stamp = Utilities.formatDate(new Date(), SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'd MMM yyyy HH:mm');
+  appendNote_(cell, 'Approval undone on the price checker, ' + stamp + '. Back to ' + (before === null ? 'blank' : '£' + before.toFixed(2)) + '.');
+  // Put back the approval this one replaced (if any), so an earlier approval is not lost.
+  if (last[9] === '' || last[9] === null) sh.getRange(r, ap.price).clearContent(); else sh.getRange(r, ap.price).setValue(last[9]);
+  if (last[10] === '' || last[10] === null) sh.getRange(r, ap.on).clearContent(); else sh.getRange(r, ap.on).setValue(last[10]);
+  log_([new Date(), sh.getName(), b.num, found.product, 'Undone', now, before, '', '', '', '']);
+  SpreadsheetApp.flush();
+  return { ok: true, row: readRow_(sh, r) };
+}
+
+// ---------- photos ----------
+
+function photo_(b) {
+  const id = String(b.id || '');
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(id)) return { ok: false, error: 'bad_id' };
+  const file = DriveApp.getFileById(id);
+  let inFolder = false;
+  const parents = file.getParents();
+  while (parents.hasNext()) { if (parents.next().getId() === PHOTO_FOLDER_ID) { inFolder = true; break; } }
+  if (!inFolder) return { ok: false, error: 'not_a_product_photo' };
+  const blob = file.getBlob();
+  const type = blob.getContentType();
+  if (!/^image\/(jpeg|png|webp)$/.test(type)) return { ok: false, error: 'not_an_image' };
+  const bytes = blob.getBytes();
+  if (bytes.length > 3 * 1024 * 1024) return { ok: false, error: 'too_big' };
+  return { ok: true, type: type, data: Utilities.base64Encode(bytes) };
+}
+
+// ---------- helpers ----------
+
+function findRow_(tabName, num, product) {
+  if (PC.tabs.indexOf(tabName) < 0) return { ok: false, error: 'bad_tab' };
+  const sh = SpreadsheetApp.getActive().getSheetByName(tabName);
+  if (!sh || sh.getLastRow() < PC.firstRow) return { ok: false, error: 'bad_tab' };
+  const n = sh.getLastRow() - PC.firstRow + 1;
+  const v = sh.getRange(PC.firstRow, 1, n, PC.col.product).getValues();
+  for (let i = 0; i < n; i++) {
+    if (Number(v[i][0]) === Number(num)) {
+      const name = String(v[i][PC.col.product - 1]).trim();
+      if (product && name !== String(product).trim()) return { ok: false, error: 'row_moved', message: 'Row ' + num + ' is now "' + name + '".' };
+      return { ok: true, sheet: sh, row: PC.firstRow + i, product: name };
+    }
+  }
+  return { ok: false, error: 'row_missing' };
+}
+
+function readRow_(sh, r) {
+  const ap = approvalCols_(sh, false);
+  const cell = sh.getRange(r, PC.col.final);
+  return {
+    tab: sh.getName(), row: r,
+    num: num_(sh.getRange(r, PC.col.num).getValue()),
+    final: num_(cell.getValue()),
+    finalColour: String(cell.getBackground() || '').toLowerCase(),
+    finalNote: cell.getNote() || '',
+    finalMargin: num_(sh.getRange(r, PC.col.finalMargin).getValue()),
+    approvedPrice: ap ? num_(sh.getRange(r, ap.price).getValue()) : null,
+    approvedOn: ap ? iso_(sh.getRange(r, ap.on).getValue()) : null
+  };
+}
+
+/** Finds the "Approved price" / "Approved on" columns by their headers. With create, adds them after the last used
+ *  column (never over anything you typed). */
+function approvalCols_(sh, create) {
+  const lastCol = Math.max(sh.getLastColumn(), PC.col.note);
+  const head = sh.getRange(PC.headerRow, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  let price = head.indexOf(PC.approvedPriceHeader) + 1;
+  let on = head.indexOf(PC.approvedOnHeader) + 1;
+  if (price && on) return { price: price, on: on };
+  if (!create) return null;
+  const style = sh.getRange(PC.headerRow, PC.col.note);
+  if (!price) {
+    price = sh.getLastColumn() + 1;
+    sh.getRange(PC.headerRow, price).setValue(PC.approvedPriceHeader);
+    style.copyFormatToRange(sh, price, price, PC.headerRow, PC.headerRow);
+    sh.setColumnWidth(price, 110);
+  }
+  if (!on) {
+    on = sh.getLastColumn() + 1;
+    sh.getRange(PC.headerRow, on).setValue(PC.approvedOnHeader);
+    style.copyFormatToRange(sh, on, on, PC.headerRow, PC.headerRow);
+    sh.setColumnWidth(on, 140);
+  }
+  return { price: price, on: on };
+}
+
+function log_(row) {
+  const ss = SpreadsheetApp.getActive();
+  let log = ss.getSheetByName(PC.logTab);
+  if (!log) {
+    log = ss.insertSheet(PC.logTab);
+    log.getRange(1, 1, 1, PC.logHeaders.length).setValues([PC.logHeaders]).setFontWeight('bold');
+    log.setFrozenRows(1);
+  }
+  log.appendRow(row);
+  log.getRange(log.getLastRow(), 1).setNumberFormat('d mmm yyyy hh:mm');
+}
+
+function appendNote_(cell, text) {
+  const old = cell.getNote();
+  cell.setNote(old ? old + '\n' + text : text);
+}
+
+function withLock_(fn) {
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'busy' };
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function num_(v) { return typeof v === 'number' && isFinite(v) ? v : (v !== '' && v !== null && !isNaN(Number(v)) && typeof v !== 'boolean' && !(v instanceof Date) ? Number(v) : null); }
+function str_(v) { return v === null || v === undefined ? '' : String(v); }
+function iso_(v) { return v instanceof Date ? v.toISOString() : (v ? String(v) : null); }
+function nearly_(a, b) { return (a === null && (b === null || isNaN(b))) || (a !== null && Math.abs(a - b) < 0.005); }
+function same_(a, b) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}

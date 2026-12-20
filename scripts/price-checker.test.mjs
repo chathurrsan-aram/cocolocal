@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_FEE, PICKUP_FEE, keptPerPound, deliverooMargin, shopMargin, breakdown, exactPriceForMargin, endIn9, niceUp,
+  keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent,
+} from '../src/lib/price-checker/maths.ts';
+import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch } from '../src/lib/price-checker/model.ts';
+import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
+import { sampleList } from '../src/lib/price-checker/sample.ts';
+
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+
+// The sheet's formulas, written out as in "Coco Local - Deliveroo prices, first draft (14 Dec 2026)".
+const sheetMargin = (P, C, E) => (P * (1 / (1 + E) - 0.35) - C) / C;                       // columns H and P
+const sheetShopMargin = (F, C, E) => (F / (1 + E) - C) / C;                                 // column G
+const sheetCeiling = (x, s) => Math.ceil(Math.round(x / s * 1e9) / 1e9) * s;
+const sheetKeep = (F, E) => Math.round((sheetCeiling(F / (1 + E) / (1 / (1 + E) - 0.35) + 0.01, 0.1) - 0.01) * 100) / 100; // column I
+
+test('margins match the sheet formulas for zero-rated and standard-rated items', () => {
+  for (const [P, C, E] of [[2.59, 1.49, 0], [1.19, 0.52, 0.2], [2.19, 1.1, 0.2], [6.09, 3.2, 0.2], [0.99, 0.6, 0.2], [1.99, 1.31, 0]]) {
+    near(deliverooMargin(P, C, E), sheetMargin(P, C, E));
+    near(shopMargin(P, C, E), sheetShopMargin(P, C, E));
+  }
+  assert.equal(DEFAULT_FEE, 0.35);
+  assert.equal(PICKUP_FEE, 0.12);
+  near(keptPerPound(0.2), 1 / 1.2 - 0.35);
+});
+
+test('the price that keeps the shop margin matches column I', () => {
+  for (const [F, E] of [[1.99, 0], [1.09, 0.2], [1.75, 0.2], [3.99, 0.2], [0.75, 0.2], [12.99, 0.2], [1.29, 0]]) {
+    assert.equal(keepShopMarginPrice(F, E), sheetKeep(F, E), `F=${F} E=${E}`);
+  }
+});
+
+test('no margin without a cost', () => {
+  assert.equal(deliverooMargin(2, null, 0.2), null);
+  assert.equal(deliverooMargin(2, 0, 0.2), null);
+  assert.equal(exactPriceForMargin(0.1, null, 0), null);
+});
+
+test('10% and 20% example prices reach their margin and round up to a price ending in 9', () => {
+  for (const [C, E] of [[1.49, 0], [0.52, 0.2], [1.1, 0.2], [3.2, 0.2], [8.4, 0.2], [0.18, 0.2]]) {
+    for (const m of [0, 0.1, 0.2]) {
+      const ex = marginExample(m, C, E);
+      assert.ok(deliverooMargin(ex.exact, C, E) >= m - 1e-9, 'exact price reaches the margin');
+      assert.ok(deliverooMargin(ex.exact - 0.01, C, E) < m, 'one penny less does not');
+      assert.ok(ex.nice >= ex.exact);
+      assert.ok(ex.niceMargin >= m - 1e-9);
+      if (ex.nice < 10) assert.match(ex.nice.toFixed(2), /9$/);
+      else assert.match(ex.nice.toFixed(2), /\.(49|99)$/);
+    }
+  }
+});
+
+test('break-even for milk at £1.49 cost, zero VAT: £2.30, so £2.59 is about 13% margin', () => {
+  assert.equal(exactPriceForMargin(0, 1.49, 0), 2.3);
+  near(deliverooMargin(2.59, 1.49, 0), (2.59 * 0.65 - 1.49) / 1.49);
+  assert.equal(percent(deliverooMargin(2.59, 1.49, 0), 1), '13.0%');
+});
+
+test('price endings', () => {
+  assert.equal(endIn9(2.07), 2.09);
+  assert.equal(endIn9(2.09), 2.09);
+  assert.equal(endIn9(2.0), 2.09);
+  assert.equal(endIn9(2.1), 2.19);
+  assert.equal(niceUp(10.2), 10.49);
+  assert.equal(niceUp(10.6), 10.99);
+  assert.equal(niceUp(10.995), 11.49);
+});
+
+test('breakdown adds up', () => {
+  const b = breakdown(2.19, 1.1, 0.2);
+  near(b.price - b.vat - b.fee - b.cost, b.profit, 1e-12);
+  near(b.margin, sheetMargin(2.19, 1.1, 0.2));
+});
+
+test('the fee is read from the sheet formula', () => {
+  assert.equal(feeFromFormula('=IF(AND(ISNUMBER(O5),ISNUMBER(C5),C5>0),(O5*(1/(1+E5)-0.35)-C5)/C5,"")'), 0.35);
+  assert.equal(feeFromFormula('=(O9*(1/(1+$E$9)-.3)-C9)/C9'), 0.3);
+  assert.equal(feeFromFormula(''), null);
+  assert.equal(feeFromFormula('=A1+B1'), null);
+});
+
+test('typed prices', () => {
+  assert.equal(parsePrice('2.59'), 2.59);
+  assert.equal(parsePrice('£2.5'), 2.5);
+  assert.equal(parsePrice(' 3 '), 3);
+  assert.equal(parsePrice('2.599'), null);
+  assert.equal(parsePrice('abc'), null);
+  assert.equal(parsePrice(''), null);
+  assert.equal(parsePrice('0'), null);
+  assert.equal(money(2.5), '£2.50');
+  assert.equal(money(null), '–');
+});
+
+test('colours: yellow is yours, orange is the draft', () => {
+  assert.equal(finalSource('#fff3a3'), 'yours');
+  assert.equal(finalSource('#FDE2C4'), 'draft');
+  assert.equal(finalSource('#ffffff'), 'other');
+});
+
+test('approval state follows the sheet', () => {
+  assert.equal(approvalState(2.59, null), 'none');
+  assert.equal(approvalState(2.59, 2.59), 'approved');
+  assert.equal(approvalState(2.49, 2.59), 'changed');
+});
+
+test('board joins rows with photos, export prices and nearby prices; only exact matches count as cheapest', () => {
+  const board = buildBoard(sampleList(), 'demo');
+  assert.equal(board.items.length, 6);
+  assert.equal(board.fee, 0.35);
+  assert.equal(board.feeFromSheet, true);
+  const cola = board.items.find(i => i.num === 2);
+  assert.equal(cola.nearby.length, 3);
+  assert.equal(cheapestExact(cola).price, 1.25);
+  const older = cola.nearby.find(n => n.historical);
+  assert.equal(older.latest, false, 'an older check of the same shop is kept but not compared');
+  assert.equal(older.seen, '2026-12-08T00:00:00.000Z');
+  const crisps = board.items.find(i => i.num === 4);
+  assert.equal(crisps.nearby.length, 1);
+  assert.equal(cheapestExact(crisps), null, 'a different pack size is shown but not used as the cheapest');
+  assert.equal(board.items.find(i => i.num === 3).packPrice, 1.85);
+  assert.equal(board.items[0].finalSource, 'yours');
+  const after = applyUpdate(cola, { tab: 'Top 200', row: 6, num: 2, final: 1.39, finalColour: '#fff3a3', finalNote: 'x', finalMargin: null, approvedPrice: 1.39, approvedOn: '2026-12-18T17:00:00Z' });
+  assert.equal(after.approval, 'approved');
+  assert.equal(after.finalSource, 'yours');
+});
+
+test('nearby prices: same pack first, newest first; only each shop\'s newest same-pack price can be the cheapest', () => {
+  const row = (shop, price, seen, match = 'Exact (brand, product and size)', source = 'Your spot check') =>
+    ({ shop, platform: 'Deliveroo', item: 'x', size: '', price, offer: '', match, exact: isExactMatch(match), url: '', checked: '', note: '', source, seen, historical: /historical/i.test(source), latest: true });
+  const rows = orderNearby([
+    row('Co-op - Benfleet', 1.0, '2026-12-08T00:00:00.000Z', undefined, '8 Dec four-shop check (historical)'),
+    row('Co-op - Benfleet', 2.0, '2026-12-18T17:03:00.000Z'),
+    row("Sainsbury's Local", 1.65, '2026-12-18T17:02:00.000Z'),
+    row('Londis', 0.5, '2026-12-18T17:05:00.000Z', 'Different pack or flavour'),
+    { ...row('Premier', 0.9, '2026-12-08T00:00:00.000Z', undefined, '8 Dec four-shop check (historical)'), platform: 'Just Eat' },
+  ]);
+  assert.deepEqual(rows.map(r => [r.shop, r.price, r.latest]), [
+    ['Co-op - Benfleet', 2.0, true], ["Sainsbury's Local", 1.65, true], ['Premier', 0.9, true], ['Co-op - Benfleet', 1.0, false], ['Londis', 0.5, true],
+  ]);
+  assert.equal(cheapestExact({ nearby: rows }).price, 1.65, 'the old £1.00, the other pack at 50p and the Just Eat 90p are not used');
+  assert.equal(cheapestExact({ nearby: rows.filter(r => !r.exact) }), null);
+});
+
+test('only https links reach the page', () => {
+  assert.equal(safeUrl('https://deliveroo.co.uk/menu/x'), 'https://deliveroo.co.uk/menu/x');
+  assert.equal(safeUrl('javascript:alert(1)'), '');
+  assert.equal(safeUrl('http://example.com'), '');
+  assert.ok(isExactMatch('Exact (brand, product and size)'));
+  assert.ok(!isExactMatch('Different pack or flavour'));
+});
+
+test('sign-in: closed on the live site without a password, sample password elsewhere', () => {
+  assert.equal(authConfig({ VERCEL_ENV: 'production' }), null);
+  assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'long enough pw' })?.sample ?? null, null, 'no secret at all: shut');
+  assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'long enough pw', PRICE_SHEET_TOKEN: 't'.repeat(64) }).secret, 't'.repeat(64), 'falls back to the sheet token');
+  assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'short', PRICE_CHECKER_SECRET: 'x'.repeat(32) }), null);
+  assert.equal(authConfig({ VERCEL_ENV: 'preview' }).password, SAMPLE_PASSWORD);
+  const cfg = authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'correct horse battery', PRICE_CHECKER_SECRET: 's'.repeat(40) });
+  assert.equal(cfg.sample, false);
+  assert.ok(checkPassword(' correct horse battery ', cfg));
+  assert.ok(!checkPassword('Correct horse battery', cfg), 'case matters');
+  const now = new Date('2026-12-18T17:00:00Z');
+  const cookie = signCookie(cfg, now);
+  assert.ok(verifyCookie(cookie, cfg, now));
+  assert.ok(!verifyCookie(cookie, cfg, new Date('2027-01-05T17:00:00Z')), 'expires after 14 days');
+  assert.ok(!verifyCookie(cookie, { ...cfg, password: 'a new password' }, now), 'a new password signs everyone out');
+  assert.ok(!verifyCookie(cookie.replace(/.$/, c => (c === 'a' ? 'b' : 'a')), cfg, now));
+  assert.ok(!verifyCookie(cookie, null, now));
+});
+
+test('password guessing is slowed down', () => {
+  const t = 1_000_000;
+  for (let i = 0; i < 8; i++) assert.ok(allowAttempt('1.2.3.4', t + i));
+  assert.ok(!allowAttempt('1.2.3.4', t + 9));
+  assert.ok(allowAttempt('1.2.3.4', t + 11 * 60e3));
+});
+
+test('posts must come from this site (the page sends Origin: null because of its no-referrer policy)', () => {
+  const h = o => name => o[name] ?? null;
+  assert.equal(isSameOrigin(h({ 'sec-fetch-site': 'same-origin', origin: 'null', host: 'cocolocal.co.uk' })), true);
+  assert.equal(isSameOrigin(h({ 'sec-fetch-site': 'cross-site', origin: 'https://cocolocal.co.uk', host: 'cocolocal.co.uk' })), false);
+  assert.equal(isSameOrigin(h({ 'sec-fetch-site': 'same-site', origin: 'https://www.cocolocal.co.uk', host: 'cocolocal.co.uk' })), false);
+  assert.equal(isSameOrigin(h({ origin: 'https://evil.example', host: 'cocolocal.co.uk' })), false);
+  assert.equal(isSameOrigin(h({ origin: 'https://cocolocal.co.uk', host: 'cocolocal.co.uk' })), true);
+  assert.equal(isSameOrigin(h({ host: 'cocolocal.co.uk' })), true, 'no browser headers at all (not a browser, so no cookie to abuse)');
+});
+
+test('similar alternatives are kept apart and never count as the cheapest same pack', async () => {
+  const { isSimilarMatch, comparable } = await import('../src/lib/price-checker/model.ts');
+  assert.equal(isSimilarMatch('Similar: different brand or wording, about the same size'), true);
+  assert.equal(isSimilarMatch('Exact (same name and size)'), false);
+  const n = { shop: 'Co-op - Benfleet', platform: 'Deliveroo', item: 'Co-op Semi-Skimmed Milk 2.27L', size: '2.27L', price: 1.95, offer: '', match: 'Similar: x', exact: false, similar: true, url: '', checked: '', note: '', source: 'Your category capture', seen: '2026-12-18T17:17:00.000Z', historical: false, latest: true };
+  assert.equal(comparable(n), false);
+});

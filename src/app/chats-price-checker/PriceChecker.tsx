@@ -1,0 +1,729 @@
+'use client';
+// Chat's Deliveroo price checker: one item at a time, type a price and see the margin as you type,
+// then approve it into the pricing sheet. It never changes anything on Deliveroo.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent } from '@/lib/price-checker/maths';
+import { applyUpdate, cheapestExact, comparable } from '@/lib/price-checker/model';
+import type { Board, Item, NearbyPrice, RowUpdate } from '@/lib/price-checker/types';
+
+type Filter = 'review' | 'approved' | 'changed' | 'all';
+type Toast = { kind: 'ok' | 'bad' | 'info'; text: string; undo?: Item } | null;
+
+const DRAFTS_KEY = 'coco-pc-typed-v1';
+const PLACE_KEY = 'coco-pc-place-v1';
+const ADVANCE_KEY = 'coco-pc-advance-v1';
+const REFRESH_MS = 90_000;
+
+const FILTERS: Array<{ id: Filter; label: string }> = [
+  { id: 'review', label: 'To approve' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'changed', label: 'Changed in sheet' },
+  { id: 'all', label: 'All' },
+];
+
+function readStore<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeStore(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
+}
+
+const clock = (iso: string | null | undefined) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+};
+
+const inFilter = (item: Item, f: Filter) =>
+  f === 'all' ? true : f === 'approved' ? item.approval === 'approved' : f === 'changed' ? item.approval === 'changed' : item.approval !== 'approved';
+
+const costIsSolid = (from: string) => /invoice/i.test(from) && !/no invoice/i.test(from);
+
+const marginTone = (m: number | null) => (m === null ? 'none' : m < 0 ? 'bad' : m < 0.1 ? 'warn' : 'good');
+
+const ERRORS: Record<string, string> = {
+  not_set_up: 'The price checker isn’t linked to your sheet yet.',
+  locked: 'The sheet link refused the request. The token may have changed.',
+  unreachable: 'Couldn’t reach your sheet. Check your connection and try again.',
+  timeout: 'Your sheet took too long to answer. Try again.',
+  formula: 'That cell has a formula in your sheet, so it wasn’t changed. Edit it in the sheet.',
+  row_moved: 'That row has changed in the sheet. Reloaded, please check and try again.',
+  row_missing: 'That row isn’t in the sheet any more. Reloaded.',
+  busy: 'The sheet is busy saving something else. Try again in a moment.',
+  signed_out: 'You’ve been signed out. Reload the page to sign in again.',
+  nothing_to_undo: 'There’s no approval of this item to undo.',
+  bad_price: 'That price isn’t valid.',
+};
+
+export default function PriceChecker() {
+  const [board, setBoard] = useState<Board | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<string>('');
+  const [filter, setFilter] = useState<Filter>('review');
+  const [query, setQuery] = useState('');
+  const [currentKey, setCurrentKey] = useState<string>('');
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [advance, setAdvance] = useState(true);
+  const [saving, setSaving] = useState('');
+  const [toast, setToast] = useState<Toast>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [notice, setNotice] = useState<Record<string, string>>({});
+  const priceInput = useRef<HTMLInputElement>(null);
+  const busy = useRef(false);
+
+  // ---------- loading ----------
+  const load = useCallback(async (quiet = false) => {
+    if (busy.current) return;
+    busy.current = true;
+    if (!quiet) setLoading(true);
+    try {
+      const res = await fetch('/api/price-checker/items', { cache: 'no-store' });
+      if (res.status === 401) { window.location.href = '/chats-price-checker/unlock'; return; }
+      const j = await res.json();
+      if (!j.ok) throw new Error(ERRORS[j.error] ?? j.message ?? 'Couldn’t load your sheet.');
+      setBoard(prev => {
+        const next: Board = j.board;
+        if (prev) {
+          // Tell Chat when a price changed in the sheet while the page was open.
+          const before = new Map(prev.items.map(i => [i.key, i.final]));
+          const changed: Record<string, string> = {};
+          for (const i of next.items) {
+            const was = before.get(i.key);
+            if (was !== undefined && was !== i.final) changed[i.key] = `Changed in your sheet from ${money(was)} to ${money(i.final)}.`;
+          }
+          if (Object.keys(changed).length) setNotice(n => ({ ...n, ...changed }));
+        }
+        return next;
+      });
+      setLoadError('');
+      setCheckedAt(new Date().toISOString());
+    } catch (err) {
+      setLoadError((err as Error).message || 'Couldn’t load your sheet.');
+    } finally {
+      busy.current = false;
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setTyped(readStore<Record<string, string>>(DRAFTS_KEY, {}));
+    setAdvance(readStore<boolean>(ADVANCE_KEY, true));
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    const onFocus = () => { if (document.visibilityState === 'visible') load(true); };
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible' && !saving) load(true); }, REFRESH_MS);
+    document.addEventListener('visibilitychange', onFocus);
+    window.addEventListener('focus', onFocus);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onFocus); window.removeEventListener('focus', onFocus); };
+  }, [load, saving]);
+
+  // ---------- lists ----------
+  const items = useMemo(() => board?.items ?? [], [board]);
+  const counts = useMemo(() => ({
+    review: items.filter(i => inFilter(i, 'review')).length,
+    approved: items.filter(i => i.approval === 'approved').length,
+    changed: items.filter(i => i.approval === 'changed').length,
+    all: items.length,
+  }), [items]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter(i => inFilter(i, filter) && (!q || i.product.toLowerCase().includes(q) || String(i.num) === q || i.barcodes.some(b => b.includes(q))));
+  }, [items, filter, query]);
+
+  // Pick up where Chat left off, else the best seller still to approve.
+  useEffect(() => {
+    if (!board || currentKey) return;
+    const saved = readStore<string>(PLACE_KEY, '');
+    const start = (saved && items.find(i => i.key === saved && inFilter(i, 'review'))) || items.find(i => inFilter(i, 'review')) || items[0];
+    if (start) setCurrentKey(start.key);
+  }, [board, items, currentKey]);
+
+  const item = useMemo(() => items.find(i => i.key === currentKey) ?? null, [items, currentKey]);
+  const position = item ? visible.findIndex(i => i.key === item.key) : -1;
+
+  const go = useCallback((key: string) => {
+    setCurrentKey(key);
+    writeStore(PLACE_KEY, key);
+    setListOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const step = useCallback((dir: 1 | -1) => {
+    if (!visible.length) return;
+    const at = position < 0 ? (dir === 1 ? -1 : 0) : position;
+    const next = visible[(at + dir + visible.length) % visible.length];
+    if (next) go(next.key);
+  }, [visible, position, go]);
+
+  // Preload the next photo so the next item appears at once.
+  useEffect(() => {
+    const next = visible[position + 1];
+    if (next?.photoId) { const img = new Image(); img.src = `/api/price-checker/photo/${next.photoId}`; }
+  }, [visible, position]);
+
+  // ---------- typing ----------
+  const text = item ? typed[item.key] ?? (item.approvedPrice ?? item.final)?.toFixed(2) ?? '' : '';
+  const setText = (value: string) => {
+    if (!item) return;
+    const next = { ...typed, [item.key]: value };
+    setTyped(next);
+    writeStore(DRAFTS_KEY, next);
+  };
+  const clearTyped = (key: string) => {
+    setTyped(t => {
+      const next = { ...t };
+      delete next[key];
+      writeStore(DRAFTS_KEY, next);
+      return next;
+    });
+  };
+
+  const fee = board?.fee ?? 0.35;
+  const price = parsePrice(text);
+
+  // ---------- approve / undo ----------
+  const replaceItem = (key: string, u: RowUpdate) => setBoard(b => (b ? { ...b, items: b.items.map(i => (i.key === key ? applyUpdate(i, u) : i)) } : b));
+
+  const approve = async () => {
+    if (!item || !price || saving) return;
+    const target = item;
+    const rest = visible.filter(i => i.key !== target.key && inFilter(i, 'review'));
+    const nextKey = advance ? (rest[Math.max(0, position)] ?? rest[0])?.key ?? '' : '';
+    setSaving(target.key);
+    setNotice(n => { const c = { ...n }; delete c[target.key]; return c; });
+    try {
+      const res = await fetch('/api/price-checker/approve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tab: target.tab, num: target.num, product: target.product, price, expected: target.final }),
+      });
+      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
+      if (j.ok) {
+        replaceItem(target.key, j.row);
+        clearTyped(target.key);
+        setToast({ kind: 'ok', text: `Saved to your sheet: #${target.num} ${target.product} at ${money(price)}.`, undo: target });
+        if (nextKey) go(nextKey);
+      } else if (j.error === 'changed') {
+        setNotice(n => ({ ...n, [target.key]: `Your sheet now says ${money(j.current)} for this item (it changed after the page loaded). Nothing was saved. Check it, then approve again.` }));
+        load(true);
+      } else {
+        setToast({ kind: 'bad', text: ERRORS[j.error] ?? j.message ?? 'That didn’t save. Try again.' });
+        if (j.error === 'row_moved' || j.error === 'row_missing') load(true);
+      }
+    } catch {
+      setToast({ kind: 'bad', text: ERRORS.unreachable });
+    } finally {
+      setSaving('');
+    }
+  };
+
+  const undo = async (target: Item) => {
+    setSaving(target.key);
+    try {
+      const res = await fetch('/api/price-checker/undo', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tab: target.tab, num: target.num, product: target.product }),
+      });
+      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
+      if (j.ok) {
+        replaceItem(target.key, j.row);
+        setToast({ kind: 'info', text: `Approval undone. #${target.num} is back to ${money(j.row.final)} in your sheet.` });
+      } else {
+        setToast({ kind: 'bad', text: j.error === 'changed' ? `Not undone: your sheet now says ${money(j.current)} for this item.` : ERRORS[j.error] ?? 'Couldn’t undo that. Try again.' });
+        if (j.error === 'changed') load(true);
+      }
+    } catch {
+      setToast({ kind: 'bad', text: ERRORS.unreachable });
+    } finally {
+      setSaving('');
+    }
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), toast.undo ? 9000 : 6000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // ---------- keyboard ----------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const inField = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); approve(); return; }
+      if (inField) return;
+      if (e.key === 'ArrowRight' || e.key === 'j') { e.preventDefault(); step(1); }
+      if (e.key === 'ArrowLeft' || e.key === 'k') { e.preventDefault(); step(-1); }
+      if (e.key === '/') { e.preventDefault(); document.getElementById('pc-search')?.focus(); }
+      if (e.key === 'p') { e.preventDefault(); priceInput.current?.focus(); priceInput.current?.select(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // ---------- render ----------
+  if (!board) {
+    return (
+      <div className="pc-root pc-center">
+        {loadError ? (
+          <div className="pc-panel pc-load-error" role="alert">
+            <h1>Couldn’t open your prices</h1>
+            <p>{loadError}</p>
+            <button className="pc-btn pc-btn-primary" onClick={() => load()}>Try again</button>
+          </div>
+        ) : (
+          <div className="pc-loading" role="status"><span className="pc-spinner" aria-hidden /> Reading your pricing sheet…</div>
+        )}
+      </div>
+    );
+  }
+
+  const progress = counts.all ? counts.approved / counts.all : 0;
+
+  return (
+    <div className="pc-root">
+      <header className="pc-top">
+        <div className="pc-brand">
+          <span className="pc-logo" aria-hidden>C</span>
+          <div>
+            <h1>Chat’s price checker</h1>
+            <p className="pc-muted pc-small">
+              {board.mode === 'demo' ? 'Sample data, not your prices' : <>Linked to <a href={board.sheet.url} target="_blank" rel="noreferrer">{board.sheet.name}</a></>}
+              {' · '}sheet changed {clock(board.sheet.updated)}{checkedAt && <> · checked {clock(checkedAt)}</>}
+            </p>
+          </div>
+        </div>
+        <div className="pc-progress" aria-label={`${counts.approved} of ${counts.all} approved`}>
+          <div className="pc-progress-text"><strong>{counts.approved}</strong> of {counts.all} approved{counts.changed > 0 && <span className="pc-chip pc-chip-warn">{counts.changed} changed in sheet</span>}</div>
+          <div className="pc-bar"><span style={{ width: `${(progress * 100).toFixed(1)}%` }} /></div>
+        </div>
+        <div className="pc-top-actions">
+          <button className="pc-btn pc-btn-ghost" onClick={() => load()} disabled={loading} aria-label="Read the sheet again">{loading ? 'Reading…' : 'Refresh'}</button>
+          <form method="post" action="/api/price-checker/logout"><button className="pc-btn pc-btn-ghost" type="submit">Sign out</button></form>
+        </div>
+      </header>
+
+      {board.mode === 'demo' && <p className="pc-banner pc-banner-info">This is a preview with made-up items. Nothing here is from your sheet, and approvals are not saved anywhere.</p>}
+      {loadError && <p className="pc-banner pc-banner-bad" role="alert">{loadError} Showing what was loaded at {clock(checkedAt)}.</p>}
+
+      <div className="pc-layout">
+        <aside className={`pc-rail${listOpen ? ' is-open' : ''}`} aria-label="Items">
+          <div className="pc-filters" role="tablist" aria-label="Show">
+            {FILTERS.map(f => (
+              <button key={f.id} role="tab" aria-selected={filter === f.id} className={`pc-filter${filter === f.id ? ' is-on' : ''}`} onClick={() => setFilter(f.id)}>
+                {f.label} <span>{counts[f.id]}</span>
+              </button>
+            ))}
+          </div>
+          <label className="pc-search">
+            <span className="pc-sr">Search items</span>
+            <input id="pc-search" type="search" placeholder="Search name, # or barcode" value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <ol className="pc-list">
+            {visible.map(i => (
+              <li key={i.key}>
+                <button className={`pc-list-item${i.key === currentKey ? ' is-current' : ''}`} onClick={() => go(i.key)} aria-current={i.key === currentKey ? 'true' : undefined}>
+                  <span className={`pc-dot pc-dot-${i.approval}`} aria-hidden />
+                  <span className="pc-list-num">#{i.num}</span>
+                  <span className="pc-list-name">{i.product}</span>
+                  <span className="pc-list-price">{money(i.approvedPrice ?? i.final)}</span>
+                </button>
+              </li>
+            ))}
+            {!visible.length && <li className="pc-empty">{filter === 'review' && !query ? 'Everything is approved. Nice work.' : 'Nothing matches.'}</li>}
+          </ol>
+        </aside>
+
+        <main className="pc-main">
+          <div className="pc-nav">
+            <button className="pc-btn pc-btn-ghost pc-list-toggle" onClick={() => setListOpen(o => !o)} aria-expanded={listOpen}>{listOpen ? 'Close list' : 'All items'}</button>
+            <button className="pc-btn pc-btn-ghost" onClick={() => step(-1)} disabled={!visible.length} aria-label="Previous item">← Previous</button>
+            <span className="pc-muted pc-small">{position >= 0 ? `${position + 1} of ${visible.length} ${FILTERS.find(f => f.id === filter)?.label.toLowerCase()}` : 'Not in this list'}</span>
+            <button className="pc-btn pc-btn-ghost" onClick={() => step(1)} disabled={!visible.length} aria-label="Next item">Next →</button>
+            <label className="pc-advance"><input type="checkbox" checked={advance} onChange={e => { setAdvance(e.target.checked); writeStore(ADVANCE_KEY, e.target.checked); }} /> Next item after approving</label>
+          </div>
+
+          {item ? (
+            <ItemCard
+              key={item.key}
+              item={item}
+              board={board}
+              fee={fee}
+              text={text}
+              price={price}
+              setText={setText}
+              priceInput={priceInput}
+              saving={saving === item.key}
+              notice={notice[item.key]}
+              onApprove={approve}
+              onUndo={() => undo(item)}
+            />
+          ) : (
+            <div className="pc-panel pc-center"><p>Pick an item from the list.</p></div>
+          )}
+
+          <Basis board={board} />
+        </main>
+      </div>
+
+      {toast && (
+        <div className={`pc-toast pc-toast-${toast.kind}`} role="status" aria-live="polite">
+          <span>{toast.text}</span>
+          {toast.undo && <button className="pc-btn pc-btn-soft" onClick={() => { const u = toast.undo!; setToast(null); undo(u); }}>Undo</button>}
+          <button className="pc-toast-x" onClick={() => setToast(null)} aria-label="Dismiss">×</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- one item ----------
+
+function ItemCard(props: {
+  item: Item; board: Board; fee: number; text: string; price: number | null; setText: (v: string) => void;
+  priceInput: React.RefObject<HTMLInputElement | null>; saving: boolean; notice?: string; onApprove: () => void; onUndo: () => void;
+}) {
+  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo } = props;
+  const hasCost = item.cost !== null && item.cost > 0;
+  const margin = price !== null ? deliverooMargin(price, item.cost, item.vat, fee) : null;
+  const pickupMargin = price !== null ? deliverooMargin(price, item.cost, item.vat, PICKUP_FEE) : null;
+  const parts = price !== null && hasCost ? breakdown(price, item.cost!, item.vat, fee) : null;
+  const ex10 = marginExample(0.1, item.cost, item.vat, fee);
+  const ex20 = marginExample(0.2, item.cost, item.vat, fee);
+  const breakEven = marginExample(0, item.cost, item.vat, fee);
+  const cheapest = cheapestExact(item);
+  const finalMargin = item.final !== null ? deliverooMargin(item.final, item.cost, item.vat, fee) : null;
+  const changed14 = item.draft14 !== null && item.final !== null && Math.abs(item.draft14 - item.final) > 0.004;
+  const typedDiffers = price !== null && item.final !== null && Math.abs(price - item.final) > 0.004;
+  const aboveLabel = price !== null && item.packPrice !== null && price > item.packPrice + 0.004;
+  const tone = marginTone(margin);
+
+  const picks: Array<{ label: string; price: number; hint: string }> = [];
+  if (ex10) picks.push({ label: '10% margin', price: ex10.nice, hint: `lowest £${ex10.exact.toFixed(2)}` });
+  if (ex20) picks.push({ label: '20% margin', price: ex20.nice, hint: `lowest £${ex20.exact.toFixed(2)}` });
+  if (item.keepPrice !== null) picks.push({ label: 'Same profit as the shop', price: item.keepPrice, hint: 'sheet column I' });
+  if (item.final !== null) picks.push({ label: item.finalSource === 'yours' ? 'Your sheet price' : 'Sheet draft price', price: item.final, hint: item.finalSource === 'yours' ? 'yellow in the sheet' : 'orange in the sheet' });
+  if (item.deliveroo) picks.push({ label: 'On Deliveroo (export)', price: item.deliveroo.price, hint: item.deliveroo.label.replace('Menu Manager export, ', '') });
+  if (cheapest) picks.push({ label: `Match ${shortShop(cheapest.shop)}`, price: cheapest.price, hint: `same pack, seen ${seenLabel(cheapest)}` });
+
+  return (
+    <article className="pc-card" aria-labelledby="pc-item-title">
+      <section className="pc-hero">
+        <Photo item={item} />
+        <div className="pc-title">
+          <p className="pc-kicker">#{item.num} · {item.tab}{item.category ? ` · ${item.category}` : ''}</p>
+          <h2 id="pc-item-title">{item.product}</h2>
+          <div className="pc-tags">
+            {item.approval === 'approved' && <span className="pc-chip pc-chip-good">Approved {money(item.approvedPrice)} · {clock(item.approvedOn)}</span>}
+            {item.approval === 'changed' && <span className="pc-chip pc-chip-warn">Approved {money(item.approvedPrice)}, but the sheet now says {money(item.final)}</span>}
+            {item.packPrice !== null && <span className="pc-chip pc-chip-warn">Price-marked pack: {money(item.packPrice)} on the label</span>}
+            {item.packPrice === null && item.packNote && <span className="pc-chip pc-chip-warn" title={item.packNote}>Price-marked pack</span>}
+            {!costIsSolid(item.costFrom) && <span className="pc-chip pc-chip-warn">Cost: {item.costFrom || 'unknown'}</span>}
+            {item.barcodes.length > 0 && <span className="pc-chip pc-chip-quiet">Barcode {item.barcodes.join(', ')}</span>}
+          </div>
+          {item.draftNote && <p className="pc-small pc-muted">Sheet note: {item.draftNote}</p>}
+        </div>
+      </section>
+
+      {notice && <p className="pc-banner pc-banner-warn" role="alert">{notice}</p>}
+
+      <section className="pc-stats" aria-label="The numbers">
+        <Stat label="Invoice cost (ex VAT)" value={money(item.cost)} sub={item.costFrom} tone={costIsSolid(item.costFrom) ? undefined : 'warn'} />
+        <Stat label="Shop price (till)" value={money(item.shop)} sub={`VAT ${percent(item.vat)} · shop margin ${percent(item.shopMargin)}`} />
+        <Stat label="In your sheet now" value={money(item.final)} sub={`${item.finalSource === 'yours' ? 'Your price (yellow)' : item.finalSource === 'draft' ? (changed14 ? 'Orange cell, changed since 14 Dec' : 'Draft (orange)') : 'Final price'} · margin ${percent(finalMargin)}${changed14 ? ` · was ${money(item.draft14)} on 14 Dec` : ''}`} />
+        <Stat label="On Deliveroo" value={money(item.deliveroo?.price ?? null)} sub={item.deliveroo ? `${item.deliveroo.label}. An export, not a live check.` : 'Not in your latest Menu Manager export'} />
+        <Stat label="14 Dec snapshot" value={money(item.onNow14)} sub="“On Deliveroo now” column. Not proof of today’s price." quiet />
+      </section>
+
+      <section className="pc-choose" aria-labelledby="pc-choose-title">
+        <div className="pc-choose-main">
+          <h3 id="pc-choose-title">Your Deliveroo price</h3>
+          <div className="pc-price-row">
+            <label className="pc-price-field">
+              <span className="pc-sr">Your Deliveroo price in pounds</span>
+              <span className="pc-pound" aria-hidden>£</span>
+              <input ref={priceInput} inputMode="decimal" autoComplete="off" spellCheck={false} value={text}
+                onChange={e => setText(e.target.value)} onFocus={e => e.target.select()} aria-describedby="pc-result" aria-invalid={text !== '' && price === null ? true : undefined} />
+            </label>
+            <div id="pc-result" className={`pc-result pc-tone-${tone}`} aria-live="polite">
+              {!hasCost ? <span>No cost in the sheet, so no margin.</span> : price === null ? <span>Type a price like 2.49</span> : (
+                <>
+                  <strong>{percent(margin, 1)}</strong> margin
+                  <span className="pc-result-sub">{parts && `${parts.profit >= 0 ? 'Profit' : 'Loss'} ${money(Math.abs(parts.profit))} per item`}</span>
+                </>
+              )}
+            </div>
+          </div>
+          {parts && (
+            <p className="pc-breakdown">
+              {money(parts.price)} price − {money(parts.vat)} VAT − {money(parts.fee)} Deliveroo {Math.round(fee * 100)}% − {money(parts.cost)} cost = <strong>{parts.profit < 0 ? '−' : ''}{money(Math.abs(parts.profit))}</strong>
+              {pickupMargin !== null && <span className="pc-muted"> · if collected (Pickup, 12%): {percent(pickupMargin)}</span>}
+            </p>
+          )}
+          {aboveLabel && <p className="pc-small pc-warn-text">This is above the {money(item.packPrice)} printed on the pack.</p>}
+          {cheapest && price !== null && <p className="pc-small pc-muted">{price <= cheapest.price + 0.004 ? 'At or below' : `${percent((price - cheapest.price) / cheapest.price)} above`} the cheapest same pack seen nearby ({shortShop(cheapest.shop)} {money(cheapest.price)}, {seenLabel(cheapest)}, {cheapest.historical ? 'historical check' : cheapest.source.toLowerCase()}).</p>}
+
+          <PriceLine item={item} fee={fee} price={price} onPick={p => setText(p.toFixed(2))} breakEven={breakEven?.exact ?? null} p10={ex10?.exact ?? null} p20={ex20?.exact ?? null} />
+
+          <div className="pc-picks" aria-label="Example prices">
+            {picks.map(p => {
+              const m = deliverooMargin(p.price, item.cost, item.vat, fee);
+              const on = price !== null && Math.abs(price - p.price) < 0.004;
+              return (
+                <button key={p.label} className={`pc-pick${on ? ' is-on' : ''}`} onClick={() => setText(p.price.toFixed(2))} title={p.hint}>
+                  <span className="pc-pick-label">{p.label}</span>
+                  <span className="pc-pick-price">{money(p.price)}</span>
+                  <span className={`pc-pick-margin pc-tone-${marginTone(m)}`}>{percent(m)} · {p.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pc-approve">
+          <button className="pc-btn pc-btn-primary pc-btn-big" onClick={onApprove} disabled={!price || saving || item.finalIsFormula}>
+            {saving ? 'Saving to your sheet…' : price ? `Approve ${money(price)}` : 'Approve'}
+          </button>
+          <p className="pc-small pc-muted">
+            {item.finalIsFormula ? 'This cell has a formula in the sheet, so it can only be changed there.' :
+              typedDiffers ? `Writes ${money(price)} into “Final price” for this row (now ${money(item.final)}), marks it yellow as yours and notes the old price.` :
+              'Writes this price into “Final price” for this row and marks it as approved.'}
+            {' '}Deliveroo isn’t changed.
+          </p>
+          {(item.approval === 'approved' || item.approval === 'changed') && (
+            <button className="pc-btn pc-btn-ghost" onClick={onUndo} disabled={saving}>Undo approval</button>
+          )}
+        </div>
+      </section>
+
+      <Nearby item={item} price={price} shops={board.shops} />
+
+      {(item.finalNote || item.photoNote) && (
+        <section className="pc-notes">
+          {item.finalNote && <p className="pc-small"><strong>Notes on the final price cell:</strong> {item.finalNote}</p>}
+          {item.photoNote && <p className="pc-small pc-muted">Photo: {item.photoNote}</p>}
+        </section>
+      )}
+    </article>
+  );
+}
+
+function shortShop(shop: string) {
+  return shop.split(/,| - /)[0].replace(/@.*$/, '').trim();
+}
+
+/** "18 Dec 17:02", or just "8 Dec" when only the day is known. */
+function seenLabel(n: { seen: string; checked: string }) {
+  if (!n.seen) return n.checked;
+  const d = new Date(n.seen);
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' });
+  return n.seen.includes('T00:00:00') ? day : `${day} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })}`;
+}
+
+function Stat({ label, value, sub, tone, quiet }: { label: string; value: string; sub?: string; tone?: 'warn'; quiet?: boolean }) {
+  return (
+    <div className={`pc-stat${tone ? ` pc-stat-${tone}` : ''}${quiet ? ' pc-stat-quiet' : ''}`}>
+      <span className="pc-stat-label">{label}</span>
+      <span className="pc-stat-value">{value}</span>
+      {sub && <span className="pc-stat-sub">{sub}</span>}
+    </div>
+  );
+}
+
+function Photo({ item }: { item: Item }) {
+  const [failed, setFailed] = useState(false);
+  const initials = item.product.split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  return (
+    <figure className="pc-photo">
+      {item.photoId && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={`/api/price-checker/photo/${item.photoId}`} alt={item.product} onError={() => setFailed(true)} />
+      ) : (
+        <div className="pc-photo-none" aria-label="No photo yet"><span>{initials || '?'}</span><small>No photo yet</small></div>
+      )}
+    </figure>
+  );
+}
+
+/** A number line of prices: margin zones, nearby shops, the shop price and the price being typed. Tap to try a price. */
+function PriceLine({ item, fee, price, onPick, breakEven, p10, p20 }: {
+  item: Item; fee: number; price: number | null; onPick: (p: number) => void; breakEven: number | null; p10: number | null; p20: number | null;
+}) {
+  const exact = item.nearby.filter(comparable);
+  const points = [breakEven, p10, p20, item.shop, item.final, price, item.deliveroo?.price ?? null, ...exact.map(n => n.price)].filter((n): n is number => typeof n === 'number' && n > 0);
+  if (points.length < 2 || breakEven === null) return null;
+  const lo = Math.max(0, Math.min(...points) * 0.88);
+  const hi = Math.max(...points) * 1.08;
+  const x = (p: number) => `${(((p - lo) / (hi - lo)) * 100).toFixed(2)}%`;
+  const pick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const p = lo + ((e.clientX - r.left) / r.width) * (hi - lo);
+    onPick(Math.max(0.05, Math.round(p * 100) / 100));
+  };
+  const m = price !== null ? deliverooMargin(price, item.cost, item.vat, fee) : null;
+  return (
+    <div className="pc-line" aria-hidden>
+      <div className="pc-line-track" onClick={pick} title="Tap to try a price">
+        <span className="pc-zone pc-zone-bad" style={{ left: 0, width: x(breakEven) }} />
+        {p10 !== null && <span className="pc-zone pc-zone-warn" style={{ left: x(breakEven), width: `calc(${x(p10)} - ${x(breakEven)})` }} />}
+        {p10 !== null && <span className="pc-zone pc-zone-good" style={{ left: x(p10), right: 0 }} />}
+        {[[breakEven, '0%'], [p10, '10%'], [p20, '20%']].map(([p, l]) => p !== null && <span key={String(l)} className="pc-tick" style={{ left: x(p as number) }}><em>{l as string}</em></span>)}
+        {item.shop !== null && <span className="pc-mark pc-mark-shop" style={{ left: x(item.shop) }} title={`Shop ${money(item.shop)}`}><em>Shop</em></span>}
+        {rivalGroups(exact, (hi - lo) * 0.06).map(g => (
+          <span key={g.label} className="pc-mark pc-mark-rival" style={{ left: x(g.price) }} title={g.title}><em>{g.label}</em></span>
+        ))}
+        {price !== null && <span className={`pc-pin pc-tone-${marginTone(m)}`} style={{ left: x(price) }}><em>{money(price)}</em></span>}
+      </div>
+      <div className="pc-line-scale"><span>{money(lo)}</span><span>{money(hi)}</span></div>
+    </div>
+  );
+}
+
+/** Shops at (nearly) the same price share one mark on the price line, so their names don't overlap. */
+function rivalGroups(rows: NearbyPrice[], gap: number) {
+  const groups: Array<{ price: number; rows: NearbyPrice[] }> = [];
+  for (const n of [...rows].sort((a, b) => a.price - b.price)) {
+    const g = groups.find(g => Math.abs(g.price - n.price) <= gap);
+    if (g) g.rows.push(n); else groups.push({ price: n.price, rows: [n] });
+  }
+  return groups.map(g => {
+    const names = g.rows.map(n => shortShop(n.shop).split(' ')[0]);
+    return {
+      price: g.price,
+      label: names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} & ${names[1]}` : `${names[0]} +${names.length - 1}`,
+      title: g.rows.map(n => `${n.shop} ${money(n.price)}, seen ${seenLabel(n)}`).join('\n'),
+    };
+  });
+}
+
+function Nearby({ item, price, shops }: { item: Item; price: number | null; shops: Board['shops'] }) {
+  const rows = item.nearby.filter(n => !n.similar);
+  const similar = item.nearby.filter(n => n.similar);
+  const compared = rows.filter(comparable);
+  // The checks behind these rows, with their caveats (from the Shops tab).
+  const checks = shops.filter(s => item.nearby.some(n => n.shop === s.shop && n.seen === s.seen));
+  return (
+    <section className="pc-nearby" aria-labelledby="pc-nearby-title">
+      <div className="pc-nearby-head">
+        <h3 id="pc-nearby-title">Nearby shops</h3>
+        <span className="pc-small pc-muted">Dated observations, not live prices. Partial coverage.</span>
+      </div>
+      {compared.length === 0 && (
+        <p className="pc-banner pc-banner-quiet">No same-pack Deliveroo price from a nearby shop yet{rows.length ? '. The rows below are other packs, older checks or other apps, so they aren’t compared' : ''}. Spot-check it on Deliveroo if it matters.</p>
+      )}
+      {rows.length > 0 && (
+        <div className="pc-table-wrap">
+          <table className="pc-table">
+            <thead><tr><th>Shop</th><th>Their item</th><th className="pc-num">Price</th><th className="pc-num">You vs them</th><th>Match</th><th>Seen</th></tr></thead>
+            <tbody>
+              {rows.map((n: NearbyPrice, i) => {
+                const counts = comparable(n);
+                const diff = counts && price !== null ? (price - n.price) / n.price : null;
+                return (
+                  <tr key={`${n.shop}-${n.seen}-${i}`} className={counts ? '' : 'is-loose'}>
+                    <td>{n.url ? <a href={n.url} target="_blank" rel="noreferrer">{n.shop}</a> : n.shop}<span className="pc-small pc-muted"> · {n.platform}</span></td>
+                    <td>
+                      {n.item}{n.size ? ` · ${n.size}` : ''}
+                      {n.offer ? <span className="pc-chip pc-chip-quiet">{n.offer}</span> : null}
+                      {n.note ? <span className="pc-row-note">{n.note}</span> : null}
+                    </td>
+                    <td className="pc-num"><strong>{money(n.price)}</strong></td>
+                    <td className={`pc-num ${diff === null ? '' : diff > 0.004 ? 'pc-warn-text' : 'pc-good-text'}`}>{diff === null ? '–' : `${diff > 0 ? '+' : ''}${(diff * 100).toFixed(0)}%`}</td>
+                    <td><span className={`pc-chip ${n.exact ? 'pc-chip-good' : 'pc-chip-warn'}`}>{n.exact ? 'Same pack' : 'Other pack, not compared'}</span>{n.exact && n.latest && !counts ? <span className="pc-chip pc-chip-quiet">{n.platform}, not compared</span> : null}</td>
+                    <td className="pc-small pc-seen">
+                      {seenLabel(n)}
+                      <span className={`pc-chip ${n.historical ? 'pc-chip-quiet' : 'pc-chip-info'}`}>{n.historical ? 'Historical' : n.source || 'Check'}</span>
+                      {n.exact && !n.latest ? <span className="pc-chip pc-chip-quiet">Older</span> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {similar.length > 0 && <Similar rows={similar} price={price} />}
+      {checks.length > 0 && (
+        <ul className="pc-checks">
+          {checks.map(c => (
+            <li key={`${c.shop}-${c.seen}`} className="pc-small pc-muted">
+              <strong>{shortShop(c.shop)}, {c.checked}</strong> ({c.source || c.platform}): {c.note}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="pc-small pc-muted">Only each Deliveroo shop’s newest same-pack price is compared. These are spot checks, not a complete or live list of nearby prices.</p>
+    </section>
+  );
+}
+
+/** Comparable alternatives, not the same product: kept in their own table so they can't be read as a same-pack price. */
+function Similar({ rows, price }: { rows: NearbyPrice[]; price: number | null }) {
+  const sorted = [...rows].sort((a, b) => a.price - b.price);
+  return (
+    <div className="pc-similar">
+      <div className="pc-nearby-head">
+        <h4>Similar products nearby <span className="pc-chip pc-chip-warn">Not the same item</span></h4>
+        <span className="pc-small pc-muted">Another brand or wording, about the same size. A guide only: never used as the cheapest same pack.</span>
+      </div>
+      <div className="pc-table-wrap">
+        <table className="pc-table pc-table-similar">
+          <thead><tr><th>Shop</th><th>Their product</th><th>Size</th><th className="pc-num">Price</th><th className="pc-num">Your price vs it</th><th>Seen</th></tr></thead>
+          <tbody>
+            {sorted.map((n, i) => {
+              const diff = price !== null ? (price - n.price) / n.price : null;
+              return (
+                <tr key={`s-${n.shop}-${n.item}-${i}`}>
+                  <td>{n.url ? <a href={n.url} target="_blank" rel="noreferrer">{n.shop}</a> : n.shop}<span className="pc-small pc-muted"> · {n.platform}</span></td>
+                  <td>{n.item}{n.offer ? <span className="pc-chip pc-chip-quiet">{n.offer}</span> : null}</td>
+                  <td>{n.size || '–'}</td>
+                  <td className="pc-num"><strong>{money(n.price)}</strong></td>
+                  <td className="pc-num pc-muted">{diff === null ? '–' : `${diff > 0 ? '+' : ''}${(diff * 100).toFixed(0)}%`}</td>
+                  <td className="pc-small pc-seen">{seenLabel(n)}<span className="pc-chip pc-chip-info">{n.source || 'Check'}</span><span className="pc-chip pc-chip-quiet">Similar, not same pack</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Basis({ board }: { board: Board }) {
+  const pct = Math.round(board.fee * 100);
+  return (
+    <details className="pc-basis">
+      <summary>How the margin is worked out</summary>
+      <div className="pc-basis-body">
+        <p><strong>The same maths as your sheet.</strong> Margin is profit divided by cost, like the margin columns in “{board.sheet.name}”.</p>
+        <p className="pc-formula">Profit = price ÷ (1 + VAT) − {pct}% × price − cost &nbsp;·&nbsp; Margin = profit ÷ cost</p>
+        <ul>
+          <li><strong>{pct}% Deliveroo fee</strong> on delivery orders, taken on the price the customer pays including VAT (signed contract, 30 Nov 2026).{board.feeFromSheet ? ' The rate is read from your sheet’s own formula' : ' Your sheet’s formula couldn’t be read, so 35% is used'}{board.formulas?.finalMargin ? <>: <code>{board.formulas.finalMargin.replace(/^=IF\(AND\([^)]*\),/, '').replace(/,""\)$/, '')}</code></> : '.'}</li>
+          <li><strong>VAT</strong> is the rate in column E for each item (0% for milk and most food, 20% for drinks, crisps, sweets, alcohol and household). It comes out of the price and goes to HMRC.</li>
+          <li><strong>VAT on the fee:</strong> Deliveroo adds VAT to its commission. Thanes Ltd is VAT registered, so that VAT is claimed back and the fee costs {pct}%.</li>
+          <li><strong>Cost</strong> is column C, “Cost now, ex VAT”: the latest invoice where there is one, otherwise the till record or a guess (flagged in amber).</li>
+          <li><strong>10% and 20% prices</strong> are the lowest prices that reach that margin, then rounded up to end in 9 like your draft (.49 or .99 from £10).</li>
+          <li><strong>Pickup</strong> (customer collects) has a 12% fee, shown as a second figure.</li>
+          <li><strong>Not included:</strong> offers you fund (like 20% off), refunds or adjustments, the £299 joining fee, and the delivery and service fees customers pay Deliveroo.</li>
+        </ul>
+        <p className="pc-small pc-muted">Approving writes only to your sheet: the price into “Final price”, yellow like your own prices, a note with the old price, and “Approved price” and “Approved on” columns, plus a line in a “Price checker log” tab. Prices on Deliveroo only change when you or your dad change them in Menu Manager.</p>
+        <p><strong>Nearby prices</strong> are dated observations from shops’ public menus: what a menu showed at the time given, with any offer noted, read without a delivery address. They are never live, and coverage is partial. A complete, regularly updated comparison would need an authorised data source.</p>
+        {board.shops.length > 0 && (
+          <ul>
+            {board.shops.map(s => <li key={`${s.shop}-${s.seen}`}>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.shop}</a> : s.shop} ({s.platform}), {s.checked}: {s.source}. {s.note}</li>)}
+          </ul>
+        )}
+        {board.data && <p className="pc-small pc-muted">Photos, barcodes, pack prices, the Deliveroo export and nearby prices come from <a href={board.data.url} target="_blank" rel="noreferrer">{board.data.name}</a>.</p>}
+      </div>
+    </details>
+  );
+}
