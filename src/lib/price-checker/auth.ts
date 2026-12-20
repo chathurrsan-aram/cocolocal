@@ -1,5 +1,6 @@
 // Sign-in for Chat's price checker. One password (PRICE_CHECKER_PASSWORD) and a signed cookie
-// (HMAC with PRICE_CHECKER_SECRET). With either unset the checker stays shut: no page, no data.
+// (HMAC with PRICE_CHECKER_SECRET, or the sheet link's secret token PRICE_SHEET_TOKEN when that is unset).
+// With no password or no secret the checker stays shut on the live site: no page, no data.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const PC_COOKIE = 'coco_price_checker';
@@ -18,7 +19,7 @@ export function isProduction(env: Record<string, string | undefined> = process.e
 
 export function authConfig(env: Record<string, string | undefined> = process.env): PcAuthConfig | null {
   const password = (env.PRICE_CHECKER_PASSWORD ?? '').trim();
-  const secret = env.PRICE_CHECKER_SECRET ?? '';
+  const secret = (env.PRICE_CHECKER_SECRET ?? '').trim() || (env.PRICE_SHEET_TOKEN ?? '').trim();
   if (password.length >= 8 && secret.length >= 24) return { password, secret, sample: false };
   if (isProduction(env)) return null;
   return { password: SAMPLE_PASSWORD, secret: 'sample-preview-secret-not-for-the-live-site', sample: true };

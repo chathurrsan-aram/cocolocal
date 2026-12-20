@@ -153,6 +153,8 @@ test('only https links reach the page', () => {
 
 test('sign-in: closed on the live site without a password, sample password elsewhere', () => {
   assert.equal(authConfig({ VERCEL_ENV: 'production' }), null);
+  assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'long enough pw' })?.sample ?? null, null, 'no secret at all: shut');
+  assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'long enough pw', PRICE_SHEET_TOKEN: 't'.repeat(64) }).secret, 't'.repeat(64), 'falls back to the sheet token');
   assert.equal(authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'short', PRICE_CHECKER_SECRET: 'x'.repeat(32) }), null);
   assert.equal(authConfig({ VERCEL_ENV: 'preview' }).password, SAMPLE_PASSWORD);
   const cfg = authConfig({ VERCEL_ENV: 'production', PRICE_CHECKER_PASSWORD: 'correct horse battery', PRICE_CHECKER_SECRET: 's'.repeat(40) });
