@@ -11,7 +11,7 @@ and every page and API call needs the password cookie. The repo holds no prices,
 3. In Vercel > cocolocal > Settings > Environment Variables (Production), add:
    - `PRICE_SHEET_URL` = the /exec URL
    - `PRICE_SHEET_TOKEN` = the token from step 1 (mark it Sensitive)
-   - `PRICE_CHECKER_PASSWORD` = the password for the page (4+ characters, mark it Sensitive; sign-in tries are rate-limited per address)
+   - `PRICE_CHECKER_PASSWORD` = the password for the page (optional: without it the page has no password of its own and relies on the Vercel sign-in that protects the vercel.app links)
    - optional `PRICE_CHECKER_SECRET`: cookie signing key; if unset the sheet token is used.
 4. Redeploy production. Until 3 is done the live page stays shut.
 
