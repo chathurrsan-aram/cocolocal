@@ -87,4 +87,15 @@ for (const file of ['src/app/collect/layout.tsx', 'src/app/admin/layout.tsx']) {
   assert(src.includes("collectMode() === 'off') notFound()") && src.includes('index: false'), `${file}: must 404 when off and be noindex`);
 }
 assert((await rf('src/app/order/page.tsx', 'utf8')).includes("collectMode() === 'off') notFound()"), '/order must 404 when click & collect is off');
-console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs, private-guide and click & collect safeguards.`);
+// Chat's price checker is private: never linked, never in the sitemap, noindex, and every page and API call
+// needs the sign-in cookie. On the live site it stays shut until its password and secret are set.
+for (const [route, html] of pages) assert(!html.includes('chats-price-checker'), `${route}: price checker linked from the main site`);
+assert(!sitemap.includes('price-checker'), 'Price checker must not be in the sitemap');
+assert((await rf('src/app/chats-price-checker/layout.tsx', 'utf8')).includes('index: false'), 'Price checker must be noindex');
+assert((await rf('src/app/chats-price-checker/page.tsx', 'utf8')).includes("if (!(await signedIn())) redirect('/chats-price-checker/unlock')"), 'Price checker page must need the sign-in');
+for (const api of ['items', 'approve', 'undo', 'photo/[id]']) {
+  assert((await rf(`src/app/api/price-checker/${api}/route.ts`, 'utf8')).includes('if (!requestSignedIn(req))'), `/api/price-checker/${api} must need the sign-in`);
+}
+const pcAuth = await rf('src/lib/price-checker/auth.ts', 'utf8');
+assert(pcAuth.includes("if (isProduction(env)) return null;"), 'Price checker must stay shut on the live site without its password');
+console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs, private-guide, click & collect and price checker safeguards.`);
