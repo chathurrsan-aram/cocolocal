@@ -3,7 +3,7 @@ const el=id=>document.getElementById(id);
 const all=selector=>document.querySelectorAll(selector);
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const opening=Date.parse('2026-12-25T00:00:00Z');
-const testCodes=["XtUwc-9l6hSynZ7UrSOHHA", "LixxSHSR-BG4E5ODiKI0rg", "VuqTZeSAL0EiA4G4nJrIZA", "KqCGL3fR8BoUC2WoMuOsaA", "6fb6hTLlpE5Jt30dDPSapA", "g3N03orb1RWRF1ybtSER0w", "zRww7cc2ErK937M3AGnzCQ", "ilq68irGOqKFYzMAb74uzQ", "LErfPHm6n4hKTg5VsEgLRQ", "xTksmh0Re05mAxy5_Co6pg", "44V8I83gP4YQvZkpzN2rhg", "DzrMeFLLKLSDC3wisgn5kQ", "ZhbzJSLnmeHEb92vFMC0YA", "Jrh935M_grDZeliHTg0PkQ", "_L58Ql1xRhj1qnzhIoPB1Q", "_rB8wYVZo2TSLVOX6krzcg", "hOwg6XMJa3tWhwSmphe46Q", "zPk-w0Te_CNOiuhyA4L6Zg", "Gw8NWI7N2JKaToSRMKgq2w", "dCUn5WAjm-L2N3apzj6K5A", "GE7AC8HEjTv3gisDaQYZUw", "gZQBfjZcDl8BKDBvTojxJQ", "IB0nF9QurqPaplnst_Ib7g", "B53x9W0ET4ea1cUYzdFY0g"];
+const testCodes=["XtUwc-9l6hSynZ7UrSOHHA", "LixxSHSR-BG4E5ODiKI0rg", "VuqTZeSAL0EiA4G4nJrIZA", "KqCGL3fR8BoUC2WoMuOsaA", "6fb6hTLlpE5Jt30dDPSapA", "g3N03orb1RWRF1ybtSER0w"];
 const samples=['Hot chocolate','Christmas chocolates','A festive treat'];
 const token=location.hash.slice(1);
 const index=testCodes.indexOf(token);

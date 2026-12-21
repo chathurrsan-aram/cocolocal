@@ -1,0 +1,63 @@
+'use strict';
+const el=id=>document.getElementById(id);
+const all=selector=>document.querySelectorAll(selector);
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const opening=Date.parse('2026-12-25T00:00:00Z');
+const token=location.hash.slice(1);
+const deadline=Date.parse('2027-01-01T00:00:00Z');
+const cards=["20c6e972511d294e87cb4d19a8a07b36cf1ab495aeca7a51d1d431c35facdda6", "4291e57c4a3029d12511cc815b5c7f215b6e26c623d7feafc238c506c21a436b", "4a6c40d49a0ab0d409345084da29b86c5ca125e6fb7ac05df5ecebf2db58a926", "5df9f6c96b79cf5310f13692314724837d7386e813ea35158f24970e2d98da7e", "6d53146f542d3cd09a65994bc46308bbdc653bbb54b21713ac16e40ec33cf492", "8c48b9d44764d9454c1fd65b6fd7316960b6f8cad80911a8576f2498ea5bd7fe", "8f144f582a11d46eb3123e27ae2171da86f66a1665449de4694e1d2ae13ab3be", "ad051cc5fbe0f7fdd2d9c31d4d7dbe478e1b6debcb3ec5bc8cc7655d9d370d6b", "b59be39cf29b2c1eca5e2b03dcd6d4971f6139c40c38d620d3e45368836ce8ed", "c008ed2a04226fafbb4e12450d681b262388bbf17b26009ad3472150a7df49c6", "c9ec16c6bc6a5e86f0b812355cd6a7849fdb1f203681a87d726bc1df8101e01e", "d6771ab403cfbbb71606bfcdd7b98bf7accbe4e51b1a887fb105511868b1096a", "db7239df3bf6fcfa615101149961415c0b51ba5871b4bce29d65863e7dd8a678", "e19cd122ca6bb58551024b80f3c3d471d12c9bad8bfa8e46bcc1835a37e777b1", "e5dfcf097aee690e1e5f3e5dc4d3a5ac37e33a7ab55c1f0aa8bdc4b70e5c44c4", "f85a4fccf75126ca27f0e7a8bdb348c7067c1060c59145d05dd6d235ad2ce1ae", "f85bf8a77ca45d4008cb374a93fe5bb646b1b79fb630513574a33089e8907ac7", "f9aee2d2c06e161befd14a0d91e1da335532f58dba607b4eea22b4dd76a0c0b0"];
+const digits=all('#clock b');
+const hide=(id,value=true)=>el(id).hidden=value;
+function decorate(){
+ const snow=document.querySelector('.snow');
+ for(let n=0;n<106;n++){
+  const flake=document.createElement(n<98?'i':'b');
+  if(n<98)flake.style.cssText='--r:'+(Math.random()*3+.7)+'px;--x:'+Math.random()*100+'%;--t:'+(7+Math.random()*13)+'s;--d:-'+Math.random()*20+'s;--o:'+(Math.random()*.7+.16);
+  else{
+   const pts=[[12,11],[83,32],[89,9],[18,41],[9,23],[79,55],[21,53],[77,17]][n-98];
+   flake.textContent='✦';flake.style.cssText='left:'+pts[0]+'%;top:'+pts[1]+'%;--d:-'+Math.random()*3+'s';
+  }
+  snow.append(flake)
+ }
+ for(let n=0;n<3;n++)for(let k=1;k<9;k++){
+  const bulb=document.createElement('i');
+  bulb.style.left=(23.5+17.5*n+1.94*k)+'%';
+  bulb.style.top=(35.8+5*Math.sin(k/9*Math.PI))+'%';
+  bulb.style.animationDelay=(-Math.random()*2)+'s';
+  el('bulbs').append(bulb)
+ }
+ }
+function tick(){
+ const remaining=Math.max(0,Math.ceil((opening-Date.now())/1000));
+ [Math.floor(remaining/86400),Math.floor(remaining/3600)%24,Math.floor(remaining/60)%60,remaining%60].forEach((v,i)=>{
+  const str=String(v).padStart(2,'0');
+  if(digits[i].textContent!==str){
+   digits[i].textContent=str;
+   if(!reduced.matches)digits[i].animate([{opacity:.35,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],{duration:230})
+  }
+ });
+
+
+}
+async function init(){
+ decorate();
+ let digest='';
+ if(/^[A-Za-z0-9_-]{27}$/.test(token)){
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+  digest=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+ }
+ if(!cards.includes(digest)){
+  hide('invalid',false);el('status').textContent='Card not recognised';return
+ }
+ function update(){
+  const now=Date.now();
+  hide('expired',now<deadline);
+  hide('ready',now<opening||now>=deadline);
+  hide('waiting',now>=opening);
+  el('status').textContent=now>=deadline?'Coco Local · Benfleet':'One gift per card · Collect by 31 December 2026';
+  if(now<opening)tick()
+ }
+ update();setInterval(update,1000)
+}
+window.addEventListener('hashchange',()=>location.reload());
+init().catch(()=>{el('status').textContent='Please open your card in your phone’s web browser.'});

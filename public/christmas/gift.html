@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101f40">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>A little Christmas gift | Coco Local Benfleet</title>
+<link rel="stylesheet" href="christmas.css">
+<script src="gift.js" defer></script>
+</head>
+<body>
+<main>
+<section class="sky" aria-label="Christmas at Coco Local">
+ <div class="cover">
+ <img class="logo" src="basket.png" alt="Coco Local">
+ <h1>A little gift<br><em id="to">for you</em></h1>
+ <div class="parcel" aria-hidden="true">
+ <svg viewBox="0 0 260 224" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+ <linearGradient id="red" x2=".8" y2="1"><stop stop-color="#ff7452"/><stop offset=".36" stop-color="#dd3227"/><stop offset="1" stop-color="#96201b"/></linearGradient>
+ <linearGradient id="lid" x2="1" y2=".35"><stop stop-color="#ad1716"/><stop offset=".22" stop-color="#ff6745"/><stop offset=".75" stop-color="#e63321"/><stop offset="1" stop-color="#ac171a"/></linearGradient>
+ <linearGradient id="satin"><stop stop-color="#b57224"/><stop offset=".2" stop-color="#ffcf66"/><stop offset=".4" stop-color="#fff1ad"/><stop offset=".77" stop-color="#e3912f"/><stop offset="1" stop-color="#ffda77"/></linearGradient>
+ <linearGradient id="fold" x1="0" x2=".8" y2=".6"><stop stop-color="#ffe99a"/><stop offset=".4" stop-color="#ffbe4e"/><stop offset="1" stop-color="#9f4913"/></linearGradient>
+ <pattern id="stars" patternUnits="userSpaceOnUse" width="37" height="38"><path d="M12 3Q12 11 19 12Q12 13 12 21Q11 13 5 12Q11 11 12 3" fill="#ffe3a3"/><circle cx="29" cy="29" r="2" fill="#ffcd86"/></pattern>
+ <g id="loop"><path d="M128 76C95 70 29 96 34 52C42 -10 115 29 128 76" fill="url(#satin)" stroke="#ffdf81" stroke-width="2"/><path d="M118 70C98 68 49 81 47 56C51 45 93 45 118 70" fill="url(#fold)"/><path d="M122 70Q65 26 45 52Q67 11 122 70" fill="#fff3ad" opacity=".85"/></g>
+ </defs>
+ <g id="box"><rect x="46" y="97" rx="7" width="168" height="110" fill="url(#red)"/><rect x="46" y="97" rx="7" width="168" height="110" fill="url(#stars)" opacity=".75"/><rect x="112" y="97" width="36" height="110" fill="url(#satin)"/><path d="M46 103H214V121L46 128Z" fill="#781623" opacity=".45"/></g>
+ <g id="top"><rect x="35" y="73" width="190" height="43" rx="7" fill="url(#lid)" stroke="#ff8b64" stroke-width="1.5"/><path d="M42 76H217" stroke="#ffb580" stroke-width="2"/><rect x="110" y="73" width="40" height="43" fill="url(#satin)"/><path fill="url(#fold)" d="M124 73Q96 118 62 140L71 112L51 107Q85 106 110 69M140 67Q158 99 213 116L187 121L190 145Q145 124 129 74"/><use href="#loop"/><use href="#loop" transform="translate(260,0) scale(-1,1)"/><rect x="111" y="52" width="38" height="32" rx="12" fill="url(#satin)" stroke="#ffdc7a" stroke-width="2"/></g>
+ </svg>
+ </div>
+ </div>
+ <div class="scene" aria-hidden="true"><img src="benfleet.jpg" class="town" alt=""><img src="basket.png" class="shoplogo" alt=""><div id="bulbs"></div></div>
+ <div class="snow" aria-hidden="true"></div>
+</section>
+<section class="paper">
+<div class="content">
+<header><span class="star">✦</span> BENFLEET &nbsp; • &nbsp; CHRISTMAS 2026 <span class="star">✦</span></header>
+<div id="waiting" hidden>
+<h2>Open on<br><em>Christmas Day</em></h2>
+<div id="clock" role="timer" aria-label="Time until Christmas Day in the UK">
+<div><b>00</b>Days</div><div><b>00</b>Hours</div><div><b>00</b>Mins</div><div><b>00</b>Secs</div>
+</div>
+<p>Keep your card safe and scan it again on Christmas Day to open your present.</p>
+
+</div>
+<div id="ready" hidden><h2>Merry<br><em>Christmas!</em></h2><p>We’re putting the finishing touches on your gift. Keep your card safe and scan it again a little later.</p></div>
+<div id="expired" hidden><h2>Thank you,<br><em>Benfleet!</em></h2><p>Our Christmas gift offer ended on 31 December 2026. Happy New Year from everyone at Coco Local.</p></div>
+<div id="invalid" hidden><h2>Let’s try <em>again</em></h2><p>Open your camera app and scan the QR code on your Coco Local card.</p></div>
+<div id="note" style="margin-top:30px">With love from the Coco Local team <i>♡</i></div>
+<footer><div id="status" role="status">Checking your card…</div></footer>
+</div>
+</section>
+</main>
+<div id="burst" aria-hidden="true"></div>
+</body></html>
