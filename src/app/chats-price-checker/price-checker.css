@@ -248,7 +248,7 @@ body:has(.pc-root) { background:#f4efe6 }
   .pc-approve { position:fixed; top:auto; left:0; right:0; bottom:0; z-index:25; padding:12px 14px calc(12px + env(safe-area-inset-bottom)); background:rgba(255,255,255,.96);
     -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); box-shadow:0 -8px 24px rgba(22,24,61,.12); gap:6px }
   .pc-approve .pc-small { display:none }
-  .pc-toast { bottom:96px }
+  .pc-toast { bottom:calc(150px + env(safe-area-inset-bottom)); left:12px; right:12px; transform:none; max-width:none; font-size:.92rem }
 }
 
 .pc-similar { margin-top:18px; padding-top:14px; border-top:1px dashed var(--line, #d9dbe6) }
@@ -317,3 +317,8 @@ body:has(.pc-root) { background:#f4efe6 }
   .pc-photo { width:84px }
   .pc-title, .pc-kicker, .pc-tags { min-width:0; max-width:100%; overflow-wrap:anywhere }
 }
+
+/* Background saving and Remove (21 Dec) */
+.pc-saving { margin-left:6px; font-weight:600 }
+.pc-approve-more { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px }
+.pc-btn-remove { color:var(--pc-bad) }

@@ -129,6 +129,7 @@ export function buildBoard(list: ListResponse, mode: Board['mode'] = 'live'): Bo
       draftNote: row.draftNote,
       nearby: orderNearby(nearby.get(row.num) ?? []),
       offer: (row.offer ?? '').trim(),
+      removed: row.removed === true,
     });
   }
   out.sort((a, b) => a.num - b.num);

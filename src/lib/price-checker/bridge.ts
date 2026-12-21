@@ -55,6 +55,7 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}, ti
 
 // Sample mode keeps approvals in memory so the preview behaves like the real thing.
 const sampleOffers = new Map<string, string>();
+const sampleRemoved = new Set<string>();
 const sampleApprovals = new Map<string, { price: number; on: string; before: number | null; colour: string }>();
 
 export async function loadBoard(): Promise<Board> {
@@ -65,6 +66,7 @@ export async function loadBoard(): Promise<Board> {
       if (a) Object.assign(row, { final: a.price, finalColour: '#fff3a3', approvedPrice: a.price, approvedOn: a.on });
       const o = sampleOffers.get(`${row.tab}:${row.num}`);
       if (o !== undefined) row.offer = o;
+      if (sampleRemoved.has(`${row.tab}:${row.num}`)) row.removed = true;
     }
     return buildBoard(list, 'demo');
   }
@@ -121,4 +123,16 @@ export async function setOffer(input: { tab: string; num: number; product: strin
   if (sampleMode()) { sampleOffers.set(`${input.tab}:${input.num}`, offer); return offer; }
   const r = await call<{ ok: true; offer: string }>('offer', { ...input, offer });
   return r.offer;
+}
+
+/** Takes an item off the price checker (or puts it back). In the sheet: unticks "On price checker" where the tab has
+ *  that column, otherwise ticks a "Removed from checker" column. Nothing else changes, and Deliveroo is never touched. */
+export async function setRemoved(input: { tab: string; num: number; product: string; removed: boolean }): Promise<boolean> {
+  if (sampleMode()) {
+    const key = `${input.tab}:${input.num}`;
+    if (input.removed) sampleRemoved.add(key); else sampleRemoved.delete(key);
+    return input.removed;
+  }
+  const r = await call<{ ok: true; removed: boolean }>('remove', { ...input });
+  return r.removed;
 }
