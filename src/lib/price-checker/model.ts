@@ -69,6 +69,11 @@ export function safeUrl(url: string) {
   }
 }
 
+/** Shops Chat has said not to compare against. BP M&S Food Westwood (Hadleigh) is the wrong BP (Chat, 21 Dec):
+ *  its prices are left out of the checker everywhere (nearby tables, cheapest, recommended price, shop list). */
+export const EXCLUDED_SHOPS = [/westwood/i];
+export const shopExcluded = (shop: string) => EXCLUDED_SHOPS.some(re => re.test(shop));
+
 export function buildBoard(list: ListResponse, mode: Board['mode'] = 'live'): Board {
   const items = new Map<number, DataRecord>();
   for (const r of list.data?.items ?? []) {
@@ -79,14 +84,14 @@ export function buildBoard(list: ListResponse, mode: Board['mode'] = 'live'): Bo
   for (const r of list.data?.nearby ?? []) {
     const n = num(r['#']);
     const p = nearbyFrom(r);
-    if (n === null || !p) continue;
+    if (n === null || !p || shopExcluded(p.shop)) continue;
     if (!nearby.has(n)) nearby.set(n, []);
     nearby.get(n)!.push(p);
   }
   const shops: Shop[] = (list.data?.shops ?? []).map(r => ({
     shop: text(r['Shop']), platform: text(r['Platform']), url: safeUrl(text(r['Page'])), checked: text(r['Checked']), note: text(r['Note']),
     source: text(r['Source']), seen: isoOrEmpty(r['Seen at']),
-  })).filter(s => s.shop).sort((a, b) => b.seen.localeCompare(a.seen));
+  })).filter(s => s.shop && !shopExcluded(s.shop)).sort((a, b) => b.seen.localeCompare(a.seen));
 
   const fee = feeFromFormula(list.formulas?.finalMargin);
   const out: Item[] = [];
