@@ -10,7 +10,7 @@ type Filter = 'review' | 'approved' | 'changed' | 'all';
 type Toast = { kind: 'ok' | 'bad' | 'info'; text: string; undo?: Item } | null;
 
 const DRAFTS_KEY = 'coco-pc-typed-v1';
-const PLACE_KEY = 'coco-pc-place-v1';
+const PLACE_KEY = 'coco-pc-place-v2';   // v2: start at the top of the new price order once
 const ADVANCE_KEY = 'coco-pc-advance-v1';
 const REFRESH_MS = 90_000;
 
@@ -20,6 +20,16 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'changed', label: 'Changed in sheet' },
   { id: 'all', label: 'All' },
 ];
+
+type SortBy = 'price-desc' | 'price-asc' | 'sheet';
+const SORTS: Array<{ id: SortBy; label: string }> = [
+  { id: 'price-desc', label: 'Price: highest first' },
+  { id: 'price-asc', label: 'Price: lowest first' },
+  { id: 'sheet', label: 'Sheet order' },
+];
+const SORT_KEY = 'pc-sort-v1';
+/** The price an item is sorted by: the price the list shows (approved, else the sheet's final price), else the Deliveroo export price. */
+const sortPrice = (i: Item) => i.approvedPrice ?? i.final ?? i.deliveroo?.price ?? null;
 
 function readStore<T>(key: string, fallback: T): T {
   try {
@@ -68,6 +78,7 @@ export default function PriceChecker() {
   const [checkedAt, setCheckedAt] = useState<string>('');
   const [filter, setFilter] = useState<Filter>('review');
   const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortBy>('price-desc');
   const [currentKey, setCurrentKey] = useState<string>('');
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [advance, setAdvance] = useState(true);
@@ -115,6 +126,8 @@ export default function PriceChecker() {
   useEffect(() => {
     setTyped(readStore<Record<string, string>>(DRAFTS_KEY, {}));
     setAdvance(readStore<boolean>(ADVANCE_KEY, true));
+    const savedSort = readStore<SortBy>(SORT_KEY, 'price-desc');
+    if (SORTS.some(o => o.id === savedSort)) setSortBy(savedSort);
     load();
   }, [load]);
 
@@ -137,16 +150,30 @@ export default function PriceChecker() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter(i => inFilter(i, filter) && (!q || i.product.toLowerCase().includes(q) || String(i.num) === q || i.barcodes.some(b => b.includes(q))));
-  }, [items, filter, query]);
+    const list = items.filter(i => inFilter(i, filter) && (!q || i.product.toLowerCase().includes(q) || String(i.num) === q || i.barcodes.some(b => b.includes(q))));
+    if (sortBy === 'sheet') return list;
+    const dir = sortBy === 'price-desc' ? -1 : 1;
+    // Items with no price go last either way; ties keep sheet order.
+    return list.map((i, at) => ({ i, at, p: sortPrice(i) })).sort((a, b) =>
+      a.p === null ? (b.p === null ? a.at - b.at : 1) : b.p === null ? -1 : (a.p - b.p) * dir || a.at - b.at).map(x => x.i);
+  }, [items, filter, query, sortBy]);
 
   // Pick up where Chat left off, else the best seller still to approve.
   useEffect(() => {
     if (!board || currentKey) return;
     const saved = readStore<string>(PLACE_KEY, '');
-    const start = (saved && items.find(i => i.key === saved && inFilter(i, 'review'))) || items.find(i => inFilter(i, 'review')) || items[0];
+    const start = (saved && items.find(i => i.key === saved && inFilter(i, 'review'))) || visible.find(i => inFilter(i, 'review')) || items[0];
     if (start) setCurrentKey(start.key);
-  }, [board, items, currentKey]);
+  }, [board, items, visible, currentKey]);
+
+  // Changing the order jumps to the top of the newly ordered list.
+  const jumpToTop = useRef(false);
+  useEffect(() => {
+    if (!jumpToTop.current || !visible.length) return;
+    jumpToTop.current = false;
+    setCurrentKey(visible[0].key);
+    writeStore(PLACE_KEY, visible[0].key);
+  }, [visible]);
 
   const item = useMemo(() => items.find(i => i.key === currentKey) ?? null, [items, currentKey]);
   const position = item ? visible.findIndex(i => i.key === item.key) : -1;
@@ -342,6 +369,12 @@ export default function PriceChecker() {
           <label className="pc-search">
             <span className="pc-sr">Search items</span>
             <input id="pc-search" type="search" placeholder="Search name, # or barcode" value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <label className="pc-sort">
+            <span>Order</span>
+            <select value={sortBy} onChange={e => { const v = e.target.value as SortBy; jumpToTop.current = true; setSortBy(v); writeStore(SORT_KEY, v); }}>
+              {SORTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
           </label>
           <ol className="pc-list">
             {visible.map(i => (
