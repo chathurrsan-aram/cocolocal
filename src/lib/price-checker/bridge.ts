@@ -54,6 +54,7 @@ async function call<T>(action: string, payload: Record<string, unknown> = {}, ti
 }
 
 // Sample mode keeps approvals in memory so the preview behaves like the real thing.
+const sampleOffers = new Map<string, string>();
 const sampleApprovals = new Map<string, { price: number; on: string; before: number | null; colour: string }>();
 
 export async function loadBoard(): Promise<Board> {
@@ -62,6 +63,8 @@ export async function loadBoard(): Promise<Board> {
     for (const row of list.rows) {
       const a = sampleApprovals.get(`${row.tab}:${row.num}`);
       if (a) Object.assign(row, { final: a.price, finalColour: '#fff3a3', approvedPrice: a.price, approvedOn: a.on });
+      const o = sampleOffers.get(`${row.tab}:${row.num}`);
+      if (o !== undefined) row.offer = o;
     }
     return buildBoard(list, 'demo');
   }
@@ -110,4 +113,12 @@ export async function writeRecommendations(rows: RecommendRow[]): Promise<number
   if (sampleMode()) return rows.length;
   const r = await call<{ ok: true; written: number }>('recommend', { rows }, 55000);
   return r.written;
+}
+
+/** Sets (or clears, with '') the Offer cell for one row. Returns the offer as saved. */
+export async function setOffer(input: { tab: string; num: number; product: string; offer: string }): Promise<string> {
+  const offer = input.offer.replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (sampleMode()) { sampleOffers.set(`${input.tab}:${input.num}`, offer); return offer; }
+  const r = await call<{ ok: true; offer: string }>('offer', { ...input, offer });
+  return r.offer;
 }

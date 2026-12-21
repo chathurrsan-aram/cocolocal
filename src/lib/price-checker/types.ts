@@ -24,6 +24,8 @@ export interface SheetRow {
   draftNote: string;
   approvedPrice: number | null;
   approvedOn: string | null;
+  /** "Offer" column, e.g. "2 for £3" (blank or missing when none). */
+  offer?: string;
 }
 
 export type DataRecord = Record<string, string | number | boolean | null>;
@@ -108,6 +110,8 @@ export interface Item {
   packNote: string;
   draftNote: string;
   nearby: NearbyPrice[];
+  /** Chat's offer for this item from the sheet's "Offer" column, e.g. "2 for £3" or "BOGOF". */
+  offer: string;
 }
 
 export interface Shop { shop: string; platform: string; url: string; checked: string; note: string; source: string; seen: string }

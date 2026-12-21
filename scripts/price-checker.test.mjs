@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_FEE, PICKUP_FEE, keptPerPound, deliverooMargin, shopMargin, breakdown, exactPriceForMargin, endIn9, niceUp,
-  keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent, recommendPrice, niceDown, productRole,
+  keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent, recommendPrice, niceDown, productRole, parseOffer,
 } from '../src/lib/price-checker/maths.ts';
 import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch, shopExcluded } from '../src/lib/price-checker/model.ts';
 import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
@@ -247,4 +247,19 @@ test('BP Westwood is never compared (Chat, 21 Dec)', () => {
   const board = buildBoard(list);
   assert.deepEqual(board.shops.map(s => s.shop), ['Londis - Kents Hill']);
   assert.deepEqual(board.items[0].nearby.map(n => n.shop), ['Londis - Kents Hill']);
+});
+
+test('offers are read from the Offer column text', () => {
+  assert.deepEqual(parseOffer('2 for £3', 1.89), { qty: 2, total: 3, each: 1.5, label: '2 for £3.00' });
+  assert.equal(parseOffer('3 for 5.00', 1.89).each, 1.67);
+  assert.equal(parseOffer('2 for 3', 1.89).total, 3);           // "2 for 3" = £3 (3 isn't fewer than 2)
+  assert.deepEqual(parseOffer('3 for 2', 1.5), { qty: 3, total: 3, each: 1, label: '3 for the price of 2' });
+  assert.equal(parseOffer('BOGOF', 2).each, 1);
+  assert.equal(parseOffer('Buy one get one free', 2).each, 1);
+  assert.equal(parseOffer('buy 2 get 1 free', 3).each, 2);
+  assert.equal(parseOffer('2 for 99p', 0.6).each, 0.5);
+  assert.equal(parseOffer('half price', 3).each, 1.5);
+  assert.equal(parseOffer('meal deal with crisps', 2), null);
+  assert.equal(parseOffer('', 2), null);
+  assert.equal(parseOffer('BOGOF', null), null);
 });

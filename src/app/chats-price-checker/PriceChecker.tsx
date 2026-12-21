@@ -2,7 +2,7 @@
 // Chat's Deliveroo price checker: one item at a time, type a price and see the margin as you type,
 // then approve it into the pricing sheet. It never changes anything on Deliveroo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent, ROLE_LABEL } from '@/lib/price-checker/maths';
+import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent, ROLE_LABEL, parseOffer } from '@/lib/price-checker/maths';
 import { applyUpdate, cheapestExact, comparable, recommendFor } from '@/lib/price-checker/model';
 import type { Board, Item, NearbyPrice, RowUpdate } from '@/lib/price-checker/types';
 
@@ -383,7 +383,7 @@ export default function PriceChecker() {
                   <span className={`pc-dot pc-dot-${i.approval}`} aria-hidden />
                   <span className="pc-list-num">#{i.num}</span>
                   <span className="pc-list-name">{i.product}</span>
-                  <span className="pc-list-price">{money(i.approvedPrice ?? i.final)}</span>
+                  <span className="pc-list-price">{money(i.approvedPrice ?? i.final)}{i.offer && <span className="pc-list-offer" title={i.offer}>offer</span>}</span>
                 </button>
               </li>
             ))}
@@ -414,6 +414,7 @@ export default function PriceChecker() {
               notice={notice[item.key]}
               onApprove={approve}
               onUndo={() => undo(item)}
+              onOfferSaved={(offer: string) => setBoard(b => (b ? { ...b, items: b.items.map(i => (i.key === item.key ? { ...i, offer } : i)) } : b))}
             />
           ) : (
             <div className="pc-panel pc-center"><p>Pick an item from the list.</p></div>
@@ -438,9 +439,9 @@ export default function PriceChecker() {
 
 function ItemCard(props: {
   item: Item; board: Board; fee: number; text: string; price: number | null; setText: (v: string) => void;
-  priceInput: React.RefObject<HTMLInputElement | null>; saving: boolean; notice?: string; onApprove: () => void; onUndo: () => void;
+  priceInput: React.RefObject<HTMLInputElement | null>; saving: boolean; notice?: string; onApprove: () => void; onUndo: () => void; onOfferSaved: (offer: string) => void;
 }) {
-  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo } = props;
+  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo, onOfferSaved } = props;
   const hasCost = item.cost !== null && item.cost > 0;
   const margin = price !== null ? deliverooMargin(price, item.cost, item.vat, fee) : null;
   const pickupMargin = price !== null ? deliverooMargin(price, item.cost, item.vat, PICKUP_FEE) : null;
@@ -566,6 +567,8 @@ function ItemCard(props: {
         </div>
       </section>
 
+      <OfferBox item={item} fee={fee} price={price ?? item.final} onSaved={onOfferSaved} />
+
       <Nearby item={item} price={price} shops={board.shops} />
 
       {(item.finalNote || item.photoNote) && (
@@ -575,6 +578,58 @@ function ItemCard(props: {
         </section>
       )}
     </article>
+  );
+}
+
+// ---------- offer ----------
+
+const OFFER_EXAMPLES = ['2 for £3', '3 for 2', 'BOGOF', 'Buy 2 get 1 free'];
+
+function OfferBox({ item, fee, price, onSaved }: { item: Item; fee: number; price: number | null; onSaved: (offer: string) => void }) {
+  const [text, setText] = useState(item.offer);
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [error, setError] = useState('');
+  useEffect(() => { setText(item.offer); setState('idle'); }, [item.key, item.offer]);
+  const offer = parseOffer(text, price);
+  const margin = offer ? deliverooMargin(offer.each, item.cost, item.vat, fee) : null;
+  const restricted = /vape|e-?cig|tobacco|cigar/i.test(`${item.category} ${item.product}`);
+  const dirty = text.trim() !== item.offer;
+  const save = async (value: string) => {
+    setState('saving'); setError('');
+    try {
+      const res = await fetch('/api/price-checker/offer', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tab: item.tab, num: item.num, product: item.product, offer: value }),
+      });
+      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
+      if (j.ok) { onSaved(j.offer); setText(j.offer); setState('saved'); }
+      else { setState('error'); setError(ERRORS[j.error] ?? j.message ?? 'Couldn’t save the offer.'); }
+    } catch {
+      setState('error'); setError(ERRORS.unreachable);
+    }
+  };
+  return (
+    <section className="pc-offer" aria-labelledby="pc-offer-title">
+      <h3 id="pc-offer-title">Offer</h3>
+      <div className="pc-offer-row">
+        <input value={text} maxLength={60} placeholder="e.g. 2 for £3, 3 for 2, BOGOF" onChange={e => { setText(e.target.value); setState('idle'); }}
+          onKeyDown={e => { if (e.key === 'Enter' && dirty) { e.preventDefault(); save(text); } }} aria-label="Offer for this item" />
+        <button className="pc-btn pc-btn-soft" onClick={() => save(text)} disabled={!dirty || state === 'saving'}>{state === 'saving' ? 'Saving…' : 'Save offer'}</button>
+        {item.offer && <button className="pc-btn pc-btn-ghost" onClick={() => save('')} disabled={state === 'saving'}>Clear</button>}
+      </div>
+      <div className="pc-offer-examples">
+        {OFFER_EXAMPLES.map(x => <button key={x} className="pc-chip pc-chip-quiet" onClick={() => { setText(x); setState('idle'); }}>{x}</button>)}
+      </div>
+      {text.trim() && (offer ? (
+        <p className="pc-small">
+          {offer.label}: <strong>{money(offer.each)} each</strong> ({money(offer.total)} for {offer.qty}) · margin <span className={`pc-tone-${marginTone(margin)}`}><strong>{percent(margin, 1)}</strong></span>
+          {margin !== null && margin < 0 && <span className="pc-warn-text"> · loses money on every one</span>}
+        </p>
+      ) : <p className="pc-small pc-muted">Saved as typed. Write it like “2 for £3” or “BOGOF” to see the margin.</p>)}
+      {restricted && <p className="pc-small pc-warn-text">Deliveroo doesn’t allow offers on vapes or tobacco.</p>}
+      {state === 'saved' && <p className="pc-small pc-ok-text">Saved to the Offer column in your sheet. Deliveroo isn’t changed.</p>}
+      {state === 'error' && <p className="pc-small pc-warn-text" role="alert">{error}</p>}
+    </section>
   );
 }
 

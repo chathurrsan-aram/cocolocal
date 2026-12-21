@@ -128,6 +128,7 @@ export function buildBoard(list: ListResponse, mode: Board['mode'] = 'live'): Bo
       packNote: text(extra['Pack price note']),
       draftNote: row.draftNote,
       nearby: orderNearby(nearby.get(row.num) ?? []),
+      offer: (row.offer ?? '').trim(),
     });
   }
   out.sort((a, b) => a.num - b.num);

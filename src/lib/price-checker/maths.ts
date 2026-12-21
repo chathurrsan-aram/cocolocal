@@ -195,3 +195,31 @@ export function recommendPrice(input: {
   const capped = target > L && target >= niceDown(L * (1 + maxRaise) + 0.005) - 0.004;
   return done(target, `${ROLE_LABEL[role]}: ${aim} (${seen}).${capped ? ` Raise held to ${Math.round(maxRaise * 100)}% in one go${input.topSeller ? ' for a Top 200 seller' : ''}.` : ''}`);
 }
+
+// ---------- offers ----------
+export interface Offer { qty: number; total: number; each: number; label: string }
+
+/** Reads an offer typed in the sheet's Offer column against the item's price:
+ *  "2 for £3" / "2 for 3.00" (money), "3 for 2" (pay for 2 of 3), "BOGOF" / "buy one get one free",
+ *  "buy 2 get 1 free", "half price". null when it can't be read (it's still saved as typed). */
+export function parseOffer(textIn: string, price: number | null): Offer | null {
+  const t = String(textIn ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+  const n = (x: string) => (x in words ? words[x] : Number(x));
+  const make = (qty: number, total: number, label: string): Offer | null =>
+    qty >= 1 && total > 0 && Number.isFinite(total) ? { qty, total: cents(total), each: cents(total / qty), label } : null;
+  let m = t.match(/^(\d+) ?(?:for|x) ?£ ?(\d+(?:\.\d{1,2})?)p?$/) || t.match(/^(\d+) ?for ?(\d+\.\d{1,2})$/);
+  if (m) return make(Number(m[1]), Number(m[2]), `${m[1]} for £${Number(m[2]).toFixed(2)}`);
+  m = t.match(/^(\d+) ?for ?(\d+)p$/);
+  if (m) return make(Number(m[1]), Number(m[2]) / 100, `${m[1]} for ${m[2]}p`);
+  if (!ok(price) || !(price > 0)) return null;
+  if (/^(bogof|bogo|buy (one|1) get (one|1) free|2 for 1|two for one)$/.test(t)) return make(2, price, 'Buy one get one free');
+  m = t.match(/^buy (\d+|one|two|three|four|five) get (\d+|one|two|three) free$/);
+  if (m) return make(n(m[1]) + n(m[2]), n(m[1]) * price, `Buy ${n(m[1])} get ${n(m[2])} free`);
+  m = t.match(/^(\d+) ?for ?(\d+)$/);
+  if (m && Number(m[2]) < Number(m[1])) return make(Number(m[1]), Number(m[2]) * price, `${m[1]} for the price of ${m[2]}`);
+  if (m) return make(Number(m[1]), Number(m[2]), `${m[1]} for £${Number(m[2]).toFixed(2)}`);
+  if (/^half price$/.test(t)) return make(1, price / 2, 'Half price');
+  return null;
+}
