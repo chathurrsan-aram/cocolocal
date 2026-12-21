@@ -6,8 +6,10 @@ import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePric
 import { applyUpdate, cheapestExact, comparable, recommendFor } from '@/lib/price-checker/model';
 import type { Board, Item, NearbyPrice, RowUpdate } from '@/lib/price-checker/types';
 
-type Filter = 'review' | 'approved' | 'changed' | 'all';
-type Toast = { kind: 'ok' | 'bad' | 'info'; text: string; undo?: Item } | null;
+type Filter = 'review' | 'approved' | 'changed' | 'all' | 'removed';
+type Toast = { kind: 'ok' | 'bad' | 'info'; text: string; action?: { label: string; run: () => void } } | null;
+/** One sheet write waiting its turn. Writes go one at a time, in the order Chat made them, while he carries on. */
+type Job = { key: string; run: () => Promise<void> };
 
 const DRAFTS_KEY = 'coco-pc-typed-v1';
 const PLACE_KEY = 'coco-pc-place-v2';   // v2: start at the top of the new price order once
@@ -19,6 +21,7 @@ const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'approved', label: 'Approved' },
   { id: 'changed', label: 'Changed in sheet' },
   { id: 'all', label: 'All' },
+  { id: 'removed', label: 'Removed' },
 ];
 
 type SortBy = 'price-desc' | 'price-asc' | 'sheet';
@@ -51,7 +54,7 @@ const clock = (iso: string | null | undefined) => {
 };
 
 const inFilter = (item: Item, f: Filter) =>
-  f === 'all' ? true : f === 'approved' ? item.approval === 'approved' : f === 'changed' ? item.approval === 'changed' : item.approval !== 'approved';
+  f === 'removed' ? item.removed : item.removed ? false : f === 'all' ? true : f === 'approved' ? item.approval === 'approved' : f === 'changed' ? item.approval === 'changed' : item.approval !== 'approved';
 
 const costIsSolid = (from: string) => /invoice/i.test(from) && !/no invoice/i.test(from);
 
@@ -66,6 +69,7 @@ const ERRORS: Record<string, string> = {
   row_moved: 'That row has changed in the sheet. Reloaded, please check and try again.',
   row_missing: 'That row isn’t in the sheet any more. Reloaded.',
   busy: 'The sheet is busy saving something else. Try again in a moment.',
+  bad_action: 'Your sheet’s script needs the latest update before items can be removed.',
   signed_out: 'You’ve been signed out. Reload the page to sign in again.',
   nothing_to_undo: 'There’s no approval of this item to undo.',
   bad_price: 'That price isn’t valid.',
@@ -82,16 +86,21 @@ export default function PriceChecker() {
   const [currentKey, setCurrentKey] = useState<string>('');
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [advance, setAdvance] = useState(true);
-  const [saving, setSaving] = useState('');
   const [toast, setToast] = useState<Toast>(null);
   const [listOpen, setListOpen] = useState(false);
   const [notice, setNotice] = useState<Record<string, string>>({});
   const priceInput = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const queue = useRef<Job[]>([]);
+  const pumping = useRef(false);
+  const reloadAfter = useRef(false);
+  const [pending, setPending] = useState<Record<string, number>>({});
 
   // ---------- loading ----------
   const load = useCallback(async (quiet = false) => {
     if (busy.current) return;
+    // While saves are still going to the sheet, a fresh read would show the old values; read once they finish.
+    if (queue.current.length) { reloadAfter.current = true; return; }
     busy.current = true;
     if (!quiet) setLoading(true);
     try {
@@ -133,19 +142,20 @@ export default function PriceChecker() {
 
   useEffect(() => {
     const onFocus = () => { if (document.visibilityState === 'visible') load(true); };
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible' && !saving) load(true); }, REFRESH_MS);
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') load(true); }, REFRESH_MS);
     document.addEventListener('visibilitychange', onFocus);
     window.addEventListener('focus', onFocus);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onFocus); window.removeEventListener('focus', onFocus); };
-  }, [load, saving]);
+  }, [load]);
 
   // ---------- lists ----------
   const items = useMemo(() => board?.items ?? [], [board]);
   const counts = useMemo(() => ({
     review: items.filter(i => inFilter(i, 'review')).length,
-    approved: items.filter(i => i.approval === 'approved').length,
-    changed: items.filter(i => i.approval === 'changed').length,
-    all: items.length,
+    approved: items.filter(i => inFilter(i, 'approved')).length,
+    changed: items.filter(i => inFilter(i, 'changed')).length,
+    all: items.filter(i => !i.removed).length,
+    removed: items.filter(i => i.removed).length,
   }), [items]);
 
   const visible = useMemo(() => {
@@ -221,36 +231,76 @@ export default function PriceChecker() {
   // ---------- approve / undo ----------
   const replaceItem = (key: string, u: RowUpdate) => setBoard(b => (b ? { ...b, items: b.items.map(i => (i.key === key ? applyUpdate(i, u) : i)) } : b));
 
-  const approve = async () => {
-    if (!item || !price || saving) return;
-    const target = item;
-    const rest = visible.filter(i => i.key !== target.key && inFilter(i, 'review'));
-    const nextKey = advance ? (rest[Math.max(0, position)] ?? rest[0])?.key ?? '' : '';
-    setSaving(target.key);
-    setNotice(n => { const c = { ...n }; delete c[target.key]; return c; });
-    try {
-      const res = await fetch('/api/price-checker/approve', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tab: target.tab, num: target.num, product: target.product, price, expected: target.final }),
-      });
-      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
-      if (j.ok) {
-        replaceItem(target.key, j.row);
-        clearTyped(target.key);
-        setToast({ kind: 'ok', text: `Saved to your sheet: #${target.num} ${target.product} at ${money(price)}.`, undo: target });
-        if (nextKey) go(nextKey);
-      } else if (j.error === 'changed') {
-        setNotice(n => ({ ...n, [target.key]: `Your sheet now says ${money(j.current)} for this item (it changed after the page loaded). Nothing was saved. Check it, then approve again.` }));
-        load(true);
-      } else {
-        setToast({ kind: 'bad', text: ERRORS[j.error] ?? j.message ?? 'That didn’t save. Try again.' });
-        if (j.error === 'row_moved' || j.error === 'row_missing') load(true);
-      }
-    } catch {
-      setToast({ kind: 'bad', text: ERRORS.unreachable });
-    } finally {
-      setSaving('');
+  const setItem = (key: string, fn: (i: Item) => Item) => setBoard(b => (b ? { ...b, items: b.items.map(i => (i.key === key ? fn(i) : i)) } : b));
+
+  // ---------- background saving ----------
+  // Approving, undoing and removing update the page straight away and move on; the sheet write happens behind,
+  // one at a time. If a write fails, the item goes back to how it was and a message says so.
+  const pump = useCallback(async () => {
+    if (pumping.current) return;
+    pumping.current = true;
+    while (queue.current.length) {
+      const job = queue.current[0];
+      try { await job.run(); } catch { /* each job reports its own failure */ }
+      queue.current.shift();
+      setPending(p => { const c = { ...p }; c[job.key] = (c[job.key] ?? 1) - 1; if (c[job.key] <= 0) delete c[job.key]; return c; });
     }
+    pumping.current = false;
+    if (reloadAfter.current) { reloadAfter.current = false; load(true); }
+  }, [load]);
+
+  const enqueue = (key: string, run: () => Promise<void>) => {
+    queue.current.push({ key, run });
+    setPending(p => ({ ...p, [key]: (p[key] ?? 0) + 1 }));
+    pump();
+  };
+  const savingCount = Object.values(pending).reduce((a, b) => a + b, 0);
+
+  // Warn before closing the page while something is still being saved.
+  useEffect(() => {
+    if (!savingCount) return;
+    const onLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, [savingCount]);
+
+  const post = async (path: string, body: unknown) => {
+    try {
+      const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return await res.json().catch(() => ({ ok: false, error: 'failed' }));
+    } catch {
+      return { ok: false, error: 'unreachable' };
+    }
+  };
+
+  /** The next item to show after this one leaves the "to approve" list. */
+  const nextAfter = (key: string) => {
+    const rest = visible.filter(i => i.key !== key && (filter === 'removed' ? i.removed : inFilter(i, 'review')));
+    return (rest[Math.max(0, position)] ?? rest[0])?.key ?? '';
+  };
+
+  const approve = () => {
+    if (!item || !price || pending[item.key] || item.finalIsFormula) return;
+    const target = item, p = price, typedText = typed[item.key];
+    const nextKey = advance ? nextAfter(target.key) : '';
+    setNotice(n => { const c = { ...n }; delete c[target.key]; return c; });
+    setItem(target.key, i => ({ ...i, final: p, finalSource: 'yours', approvedPrice: p, approvedOn: new Date().toISOString(), approval: 'approved' }));
+    clearTyped(target.key);
+    if (nextKey) go(nextKey);
+    setToast({ kind: 'ok', text: `Approved #${target.num} ${target.product} at ${money(p)}. Saving to your sheet in the background.`, action: { label: 'Undo', run: () => undo(target) } });
+    enqueue(target.key, async () => {
+      const j = await post('/api/price-checker/approve', { tab: target.tab, num: target.num, product: target.product, price: p, expected: target.final });
+      if (j.ok) { replaceItem(target.key, j.row); return; }
+      // Put the item back as it was, with the typed price, and say why.
+      setItem(target.key, () => target);
+      setTyped(t => { const next = { ...t, [target.key]: typedText ?? p.toFixed(2) }; writeStore(DRAFTS_KEY, next); return next; });
+      const why = j.error === 'changed'
+        ? `Your sheet now says ${money(j.current)} for this item (it changed after the page loaded). Nothing was saved. Check it, then approve again.`
+        : ERRORS[j.error] ?? j.message ?? 'That didn’t save. Try again.';
+      setNotice(n => ({ ...n, [target.key]: `Not saved: ${why}` }));
+      setToast({ kind: 'bad', text: `#${target.num} ${target.product} wasn’t saved. ${why}`, action: { label: 'Show it', run: () => { setFilter('all'); go(target.key); } } });
+      if (['changed', 'row_moved', 'row_missing'].includes(j.error)) reloadAfter.current = true;
+    });
   };
 
   const [writingRecs, setWritingRecs] = useState(false);
@@ -268,31 +318,40 @@ export default function PriceChecker() {
     }
   };
 
-  const undo = async (target: Item) => {
-    setSaving(target.key);
-    try {
-      const res = await fetch('/api/price-checker/undo', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tab: target.tab, num: target.num, product: target.product }),
-      });
-      const j = await res.json().catch(() => ({ ok: false, error: 'failed' }));
+  const undo = (target: Item) => {
+    setToast({ kind: 'info', text: `Undoing #${target.num} in your sheet…` });
+    enqueue(target.key, async () => {
+      const j = await post('/api/price-checker/undo', { tab: target.tab, num: target.num, product: target.product });
       if (j.ok) {
         replaceItem(target.key, j.row);
         setToast({ kind: 'info', text: `Approval undone. #${target.num} is back to ${money(j.row.final)} in your sheet.` });
       } else {
         setToast({ kind: 'bad', text: j.error === 'changed' ? `Not undone: your sheet now says ${money(j.current)} for this item.` : ERRORS[j.error] ?? 'Couldn’t undo that. Try again.' });
-        if (j.error === 'changed') load(true);
+        if (j.error === 'changed') reloadAfter.current = true;
       }
-    } catch {
-      setToast({ kind: 'bad', text: ERRORS.unreachable });
-    } finally {
-      setSaving('');
-    }
+    });
+  };
+
+  /** Takes an item off the checker (removed = true) or puts it back. The sheet keeps the row; Deliveroo isn't touched. */
+  const setRemoved = (target: Item, removed: boolean) => {
+    if (pending[target.key]) return;
+    const nextKey = removed && target.key === currentKey ? nextAfter(target.key) : '';
+    setItem(target.key, i => ({ ...i, removed }));
+    if (nextKey) go(nextKey);
+    setToast(removed
+      ? { kind: 'info', text: `Removed #${target.num} ${target.product} from the checker.`, action: { label: 'Undo', run: () => setRemoved({ ...target, removed: true }, false) } }
+      : { kind: 'ok', text: `#${target.num} ${target.product} is back on the checker.` });
+    enqueue(target.key, async () => {
+      const j = await post('/api/price-checker/remove', { tab: target.tab, num: target.num, product: target.product, removed });
+      if (j.ok) return;
+      setItem(target.key, i => ({ ...i, removed: !removed }));
+      setToast({ kind: 'bad', text: `${removed ? 'Couldn’t remove' : 'Couldn’t put back'} #${target.num}. ${ERRORS[j.error] ?? j.message ?? 'Try again.'}` });
+    });
   };
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), toast.undo ? 9000 : 6000);
+    const t = window.setTimeout(() => setToast(null), toast.action ? 9000 : 6000);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -344,7 +403,7 @@ export default function PriceChecker() {
           </div>
         </div>
         <div className="pc-progress" aria-label={`${counts.approved} of ${counts.all} approved`}>
-          <div className="pc-progress-text"><strong>{counts.approved}</strong> of {counts.all} approved{counts.changed > 0 && <span className="pc-chip pc-chip-warn">{counts.changed} changed in sheet</span>}</div>
+          <div className="pc-progress-text"><strong>{counts.approved}</strong> of {counts.all} approved{counts.changed > 0 && <span className="pc-chip pc-chip-warn">{counts.changed} changed in sheet</span>}<span className={`pc-chip ${savingCount ? 'pc-chip-quiet' : 'pc-chip-good'} pc-saving`} role="status">{savingCount ? `Saving ${savingCount}…` : 'All saved'}</span></div>
           <div className="pc-bar"><span style={{ width: `${(progress * 100).toFixed(1)}%` }} /></div>
         </div>
         <div className="pc-top-actions">
@@ -387,7 +446,7 @@ export default function PriceChecker() {
                 </button>
               </li>
             ))}
-            {!visible.length && <li className="pc-empty">{filter === 'review' && !query ? 'Everything is approved. Nice work.' : 'Nothing matches.'}</li>}
+            {!visible.length && <li className="pc-empty">{filter === 'review' && !query ? 'Everything is approved. Nice work.' : filter === 'removed' && !query ? 'Nothing removed. Items you remove show here, and you can put them back.' : 'Nothing matches.'}</li>}
           </ol>
         </aside>
 
@@ -410,10 +469,12 @@ export default function PriceChecker() {
               price={price}
               setText={setText}
               priceInput={priceInput}
-              saving={saving === item.key}
+              saving={Boolean(pending[item.key])}
               notice={notice[item.key]}
               onApprove={approve}
               onUndo={() => undo(item)}
+              onRemove={() => setRemoved(item, true)}
+              onRestore={() => setRemoved(item, false)}
               onOfferSaved={(offer: string) => setBoard(b => (b ? { ...b, items: b.items.map(i => (i.key === item.key ? { ...i, offer } : i)) } : b))}
             />
           ) : (
@@ -427,7 +488,7 @@ export default function PriceChecker() {
       {toast && (
         <div className={`pc-toast pc-toast-${toast.kind}`} role="status" aria-live="polite">
           <span>{toast.text}</span>
-          {toast.undo && <button className="pc-btn pc-btn-soft" onClick={() => { const u = toast.undo!; setToast(null); undo(u); }}>Undo</button>}
+          {toast.action && <button className="pc-btn pc-btn-soft" onClick={() => { const a = toast.action!; setToast(null); a.run(); }}>{toast.action.label}</button>}
           <button className="pc-toast-x" onClick={() => setToast(null)} aria-label="Dismiss">×</button>
         </div>
       )}
@@ -440,8 +501,9 @@ export default function PriceChecker() {
 function ItemCard(props: {
   item: Item; board: Board; fee: number; text: string; price: number | null; setText: (v: string) => void;
   priceInput: React.RefObject<HTMLInputElement | null>; saving: boolean; notice?: string; onApprove: () => void; onUndo: () => void; onOfferSaved: (offer: string) => void;
+  onRemove: () => void; onRestore: () => void;
 }) {
-  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo, onOfferSaved } = props;
+  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo, onOfferSaved, onRemove, onRestore } = props;
   const hasCost = item.cost !== null && item.cost > 0;
   const margin = price !== null ? deliverooMargin(price, item.cost, item.vat, fee) : null;
   const pickupMargin = price !== null ? deliverooMargin(price, item.cost, item.vat, PICKUP_FEE) : null;
@@ -473,6 +535,7 @@ function ItemCard(props: {
           <p className="pc-kicker">#{item.num} · {item.tab}{item.category ? ` · ${item.category}` : ''}</p>
           <h2 id="pc-item-title">{item.product}</h2>
           <div className="pc-tags">
+            {item.removed && <span className="pc-chip pc-chip-warn">Removed from the checker</span>}
             {item.approval === 'approved' && <span className="pc-chip pc-chip-good">Approved {money(item.approvedPrice)} · {clock(item.approvedOn)}</span>}
             {item.approval === 'changed' && <span className="pc-chip pc-chip-warn">Approved {money(item.approvedPrice)}, but the sheet now says {money(item.final)}</span>}
             {item.packPrice !== null && <span className="pc-chip pc-chip-warn">Price-marked pack: {money(item.packPrice)} on the label</span>}
@@ -561,9 +624,14 @@ function ItemCard(props: {
               'Writes this price into “Final price” for this row and marks it as approved.'}
             {' '}Deliveroo isn’t changed.
           </p>
-          {(item.approval === 'approved' || item.approval === 'changed') && (
-            <button className="pc-btn pc-btn-ghost" onClick={onUndo} disabled={saving}>Undo approval</button>
-          )}
+          <div className="pc-approve-more">
+            {(item.approval === 'approved' || item.approval === 'changed') && (
+              <button className="pc-btn pc-btn-ghost" onClick={onUndo} disabled={saving}>Undo approval</button>
+            )}
+            {item.removed
+              ? <button className="pc-btn pc-btn-ghost" onClick={onRestore} disabled={saving}>Put back on the checker</button>
+              : <button className="pc-btn pc-btn-ghost pc-btn-remove" onClick={onRemove} disabled={saving} title="Hides this item from the checker and marks it in your sheet. Nothing is deleted, and Deliveroo isn’t changed.">Remove item</button>}
+          </div>
         </div>
       </section>
 

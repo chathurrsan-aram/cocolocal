@@ -6,7 +6,8 @@
  * (Execute as: Me, Who has access: Anyone). Full steps: docs/price-checker.md.
  *
  * What it can do, and nothing else:
- *  - read the "Top 200" and "Other live items" tabs (values, the yellow/orange colour of the final price, notes)
+ *  v6 (21 Dec evening): adds the "remove" action (Remove item / Put back on the website).
+ *  - read the "Top 200", "Other live items" and "New items (21 Dec)" tabs (new items: only rows ticked "On price checker") (values, the yellow/orange colour of the final price, notes)
  *  - when you press Approve on the website: write that one price into column O of that one row (yellow, like
  *    your own prices), note the old price on the cell, fill "Approved price" / "Approved on", and log it
  *  - undo your last approval of a row, putting the old price and colour back
@@ -20,7 +21,11 @@ const PHOTO_FOLDER_ID = 'PASTE_PHOTO_FOLDER_ID';   // "Coco Local Deliveroo prod
 const DATA_FOLDER_ID = 'PASTE_MAIN_FOLDER_ID';     // the Coco Local folder that holds "Coco Local - Price checker data (...)"
 
 const PC = {
-  tabs: ['Top 200', 'Other live items'],
+  tabs: ['Top 200', 'Other live items', 'New items (21 Dec)'],
+  onCheckerHeader: 'On price checker',   // tick box: only ticked rows show on the website (tabs that have this column)
+  approvedTickHeader: 'Approved',        // tick box: ticked when you approve on the website, cleared on undo
+  removedHeader: 'Removed from checker', // tick box on tabs without "On price checker": ticked when you press Remove on the website
+  newItemsCsvId: 'PASTE_NEW_ITEMS_CSV_ID',    // used once by buildNewItemsTab()
   headerRow: 4,
   firstRow: 5,
   col: { num: 1, product: 2, cost: 3, costFrom: 4, vat: 5, shop: 6, shopMargin: 7, marginAtShop: 8, keepPrice: 9,
@@ -95,6 +100,7 @@ function doPost(e) {
       case 'approve': return json_(withLock_(function () { return approve_(body); }));
       case 'undo': return json_(withLock_(function () { return undo_(body); }));
       case 'offer': return json_(withLock_(function () { return offer_(body); }));
+      case 'remove': return json_(withLock_(function () { return remove_(body); }));
       case 'recommend': return json_(withLock_(function () { return recommend_(body); }));
       case 'photo': return json_(photo_(body));
       default: return json_({ ok: false, error: 'bad_action' });
@@ -117,7 +123,9 @@ function list_() {
     const n = last - PC.firstRow + 1;
     const ap = approvalCols_(sh, false);
     const offerCol = findHeader_(sh, PC.offerHeader);
-    const width = Math.max(PC.col.note, ap ? Math.max(ap.price, ap.on) : PC.col.note, offerCol);
+    const onCol = findHeader_(sh, PC.onCheckerHeader), tickCol = findHeader_(sh, PC.approvedTickHeader);
+    const remCol = findHeader_(sh, PC.removedHeader);
+    const width = Math.max(PC.col.note, ap ? Math.max(ap.price, ap.on) : PC.col.note, offerCol, onCol, tickCol, remCol);
     const vals = sh.getRange(PC.firstRow, 1, n, width).getValues();
     const bg = sh.getRange(PC.firstRow, PC.col.final, n, 1).getBackgrounds();
     const notes = sh.getRange(PC.firstRow, PC.col.onNow, n, 2).getNotes();
@@ -125,6 +133,9 @@ function list_() {
     for (let i = 0; i < n; i++) {
       const v = vals[i];
       if (!v[PC.col.product - 1] || num_(v[PC.col.num - 1]) === null) continue;
+      // Not ticked "On price checker", or ticked "Removed from checker": sent as removed, so the website can list it under Removed and put it back.
+      const removed = Boolean((onCol && v[onCol - 1] !== true) || (remCol && v[remCol - 1] === true));
+      const ticked = tickCol ? v[tickCol - 1] === true : false;
       rows.push({
         tab: tabName,
         row: PC.firstRow + i,
@@ -149,9 +160,10 @@ function list_() {
         finalIsFormula: Boolean(formulas[i][0]),
         finalMargin: num_(v[PC.col.finalMargin - 1]),
         draftNote: str_(v[PC.col.note - 1]),
-        approvedPrice: ap ? num_(v[ap.price - 1]) : null,
+        approvedPrice: ap && num_(v[ap.price - 1]) !== null ? num_(v[ap.price - 1]) : (ticked ? num_(v[PC.col.final - 1]) : null),
         approvedOn: ap ? iso_(v[ap.on - 1]) : null,
-        offer: offerCol ? str_(v[offerCol - 1]).trim() : ''
+        offer: offerCol ? str_(v[offerCol - 1]).trim() : '',
+        removed: removed
       });
     }
   });
@@ -223,6 +235,7 @@ function approve_(b) {
   const approvedBefore = apPriceCell.getValue(), approvedOnBefore = apOnCell.getValue();
   apPriceCell.setValue(price).setNumberFormat('£0.00');
   apOnCell.setValue(when).setNumberFormat('d mmm yyyy hh:mm');
+  setTick_(sh, r, true);
   log_([when, sh.getName(), b.num, found.product, 'Approved', before, price, colourBefore, b.note ? String(b.note).slice(0, 300) : '',
         approvedBefore, approvedOnBefore]);
   SpreadsheetApp.flush();
@@ -255,6 +268,7 @@ function undo_(b) {
   // Put back the approval this one replaced (if any), so an earlier approval is not lost.
   if (last[9] === '' || last[9] === null) sh.getRange(r, ap.price).clearContent(); else sh.getRange(r, ap.price).setValue(last[9]);
   if (last[10] === '' || last[10] === null) sh.getRange(r, ap.on).clearContent(); else sh.getRange(r, ap.on).setValue(last[10]);
+  if (last[9] === '' || last[9] === null) setTick_(sh, r, false);
   log_([new Date(), sh.getName(), b.num, found.product, 'Undone', now, before, '', '', '', '']);
   SpreadsheetApp.flush();
   return { ok: true, row: readRow_(sh, r) };
@@ -293,9 +307,13 @@ function recommend_(b) {
     b.rows.forEach(function (r) { if (r && r.tab === tabName) want[Number(r.num)] = r; });
     const n = sh.getLastRow() - PC.firstRow + 1;
     const v = sh.getRange(PC.firstRow, 1, n, PC.col.product).getValues();
+    const onColR = findHeader_(sh, PC.onCheckerHeader);
+    const onVals = onColR ? sh.getRange(PC.firstRow, onColR, n, 1).getValues() : null;
     const priceCol = headerCol_(sh, PC.recommendedHeader, 110), whyCol = headerCol_(sh, PC.whyHeader, 360);
+    const oldP = sh.getRange(PC.firstRow, priceCol, n, 1).getValues(), oldW = sh.getRange(PC.firstRow, whyCol, n, 1).getValues();
     const prices = [], whys = [];
     for (let i = 0; i < n; i++) {
+      if (onVals && onVals[i][0] !== true) { prices.push([oldP[i][0]]); whys.push([oldW[i][0]]); continue; }   // hidden row: leave as is
       const r = want[Number(v[i][0])];
       const ok = r && String(v[i][PC.col.product - 1]).trim() === String(r.product).trim() && Number(r.price) >= PC.minPrice && Number(r.price) <= PC.maxPrice;
       prices.push([ok ? Math.round(Number(r.price) * 100) / 100 : '']);
@@ -324,6 +342,29 @@ function offer_(b) {
   log_([new Date(), sh.getName(), b.num, found.product, text ? 'Offer set' : 'Offer cleared', before, text, '', '', '', '']);
   SpreadsheetApp.flush();
   return { ok: true, offer: text };
+}
+
+/** Takes one row off the price checker (b.removed true) or puts it back (false). On tabs with "On price checker" it
+ *  unticks / ticks that box; elsewhere it ticks / unticks a "Removed from checker" column (added the first time).
+ *  Nothing else changes: the row, its prices and Deliveroo are untouched. */
+function remove_(b) {
+  const found = findRow_(b.tab, b.num, b.product);
+  if (!found.ok) return found;
+  const sh = found.sheet, r = found.row, removed = b.removed === true;
+  const onCol = findHeader_(sh, PC.onCheckerHeader);
+  let cell;
+  if (onCol) {
+    cell = sh.getRange(r, onCol);
+    cell.setValue(!removed);
+  } else {
+    const c = headerCol_(sh, PC.removedHeader, 120);
+    cell = sh.getRange(r, c);
+    if (cell.getDataValidation() === null) cell.insertCheckboxes();
+    cell.setValue(removed);
+  }
+  log_([new Date(), sh.getName(), b.num, found.product, removed ? 'Removed from checker' : 'Put back on checker', '', '', '', '', '', '']);
+  SpreadsheetApp.flush();
+  return { ok: true, removed: removed };
 }
 
 /** The column with this header in row 4, or 0. */
@@ -400,6 +441,54 @@ function approvalCols_(sh, create) {
     sh.setColumnWidth(on, 140);
   }
   return { price: price, on: on };
+}
+
+/** Ticks or clears the "Approved" tick box of one row, on tabs that have that column. */
+function setTick_(sh, r, on) {
+  const c = findHeader_(sh, PC.approvedTickHeader);
+  if (c) sh.getRange(r, c).setValue(on === true);
+}
+
+/** Run ONCE from the editor (21 Dec 2026): builds the "New items (21 Dec)" tab from the CSV in Drive
+ *  (all 500 next products; all 500 ticked "On price checker", per Chat 21 Dec 18:38). Refuses if the tab already exists.
+ *  Touches no other tab. Undo: delete the tab. */
+function buildNewItemsTab() {
+  const ss = SpreadsheetApp.getActive();
+  const name = PC.tabs[2];
+  if (ss.getSheetByName(name)) throw new Error('"' + name + '" already exists: nothing changed.');
+  const csv = Utilities.parseCsv(DriveApp.getFileById(PC.newItemsCsvId).getBlob().getDataAsString('UTF-8'));
+  const head = csv[0], body = csv.slice(1);
+  const width = head.length;
+  const data = body.map(function (r) {
+    return r.map(function (x, j) {
+      if (x === 'TRUE') return true;
+      if (x === 'FALSE') return false;
+      if (x !== '' && x.charAt(0) !== '=' && !isNaN(Number(x)) && j !== 27) return Number(x);   // col AB = barcodes, keep as text
+      return x;
+    });
+  });
+  const sh = ss.insertSheet(name, ss.getSheets().length);
+  sh.getRange(1, 1).setValue('Coco Local: next products for Deliveroo (21 Dec 2026), not on Deliveroo yet').setFontWeight('bold').setFontSize(12);
+  sh.getRange(2, 1).setValue('All 500 from the next-500 v3 list. Tick "On price checker" to show a row on the website (all 500 ticked to start: 308 vapes and 192 other products; untick any you want hidden). "Approved" ticks itself when you approve on the website. Orange final price = recommended price (21 Dec rule). Rival prices are 18 Dec snapshots, same pack only, not live. Nothing here changes Deliveroo.').setWrap(false);
+  sh.getRange(PC.headerRow, 1, 1, width).setValues([head]);
+  const top = ss.getSheetByName(PC.tabs[0]);
+  top.getRange(PC.headerRow, 1, 1, 1).copyFormatToRange(sh, 1, width, PC.headerRow, PC.headerRow);
+  sh.getRange(PC.headerRow, 1, 1, width).setWrap(true);
+  sh.getRange(PC.firstRow, 1, data.length, width).setValues(data);
+  const n = data.length, f = PC.firstRow;
+  const money = ['C', 'F', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'T', 'AD'];
+  money.forEach(function (c) { sh.getRange(c + f + ':' + c + (f + n - 1)).setNumberFormat('£0.00'); });
+  sh.getRange('C' + f + ':C' + (f + n - 1)).setNumberFormat('£0.0000');
+  sh.getRange('E' + f + ':E' + (f + n - 1)).setNumberFormat('0%');
+  ['G', 'H', 'P'].forEach(function (c) { sh.getRange(c + f + ':' + c + (f + n - 1)).setNumberFormat('0%;[Red]-0%'); });
+  sh.getRange('AE' + f + ':AE' + (f + n - 1)).setNumberFormat('d mmm yyyy hh:mm');
+  sh.getRange('O' + f + ':O' + (f + n - 1)).setBackground('#fde2c4');
+  sh.getRange('R' + f + ':S' + (f + n - 1)).insertCheckboxes();
+  sh.getRange(f, 1, n, width).setFontFamily('Arial').setFontSize(10);
+  sh.setFrozenRows(PC.headerRow); sh.setFrozenColumns(2);
+  sh.setColumnWidth(2, 320); sh.setColumnWidth(17, 220); sh.setColumnWidth(21, 360); sh.setColumnWidth(26, 300); sh.setColumnWidth(27, 300);
+  log_([new Date(), name, '', '', 'Tab built from ' + DriveApp.getFileById(PC.newItemsCsvId).getName(), '', '', '', n + ' rows', '', '']);
+  Logger.log('Built "' + name + '" with ' + n + ' rows.');
 }
 
 function log_(row) {

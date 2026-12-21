@@ -26,6 +26,8 @@ export interface SheetRow {
   approvedOn: string | null;
   /** "Offer" column, e.g. "2 for £3" (blank or missing when none). */
   offer?: string;
+  /** Taken off the price checker by Chat (unticked "On price checker", or ticked "Removed from checker"). Missing on older scripts. */
+  removed?: boolean;
 }
 
 export type DataRecord = Record<string, string | number | boolean | null>;
@@ -112,6 +114,8 @@ export interface Item {
   nearby: NearbyPrice[];
   /** Chat's offer for this item from the sheet's "Offer" column, e.g. "2 for £3" or "BOGOF". */
   offer: string;
+  /** Chat took this item off the checker. It stays in the sheet and can be put back. */
+  removed: boolean;
 }
 
 export interface Shop { shop: string; platform: string; url: string; checked: string; note: string; source: string; seen: string }
