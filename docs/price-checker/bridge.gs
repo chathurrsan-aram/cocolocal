@@ -29,6 +29,7 @@ const PC = {
   approvedOnHeader: 'Approved on',
   recommendedHeader: 'Recommended price',
   whyHeader: 'Why recommended',
+  offerHeader: 'Offer',
   logTab: 'Price checker log',
   logHeaders: ['When', 'Tab', '#', 'Product', 'Action', 'Price before', 'Price after', 'Colour before', 'Note',
                'Approved price before', 'Approved on before'],
@@ -93,6 +94,7 @@ function doPost(e) {
       case 'list': return json_(list_());
       case 'approve': return json_(withLock_(function () { return approve_(body); }));
       case 'undo': return json_(withLock_(function () { return undo_(body); }));
+      case 'offer': return json_(withLock_(function () { return offer_(body); }));
       case 'recommend': return json_(withLock_(function () { return recommend_(body); }));
       case 'photo': return json_(photo_(body));
       default: return json_({ ok: false, error: 'bad_action' });
@@ -114,7 +116,8 @@ function list_() {
     if (last < PC.firstRow) return;
     const n = last - PC.firstRow + 1;
     const ap = approvalCols_(sh, false);
-    const width = Math.max(PC.col.note, ap ? Math.max(ap.price, ap.on) : PC.col.note);
+    const offerCol = findHeader_(sh, PC.offerHeader);
+    const width = Math.max(PC.col.note, ap ? Math.max(ap.price, ap.on) : PC.col.note, offerCol);
     const vals = sh.getRange(PC.firstRow, 1, n, width).getValues();
     const bg = sh.getRange(PC.firstRow, PC.col.final, n, 1).getBackgrounds();
     const notes = sh.getRange(PC.firstRow, PC.col.onNow, n, 2).getNotes();
@@ -147,7 +150,8 @@ function list_() {
         finalMargin: num_(v[PC.col.finalMargin - 1]),
         draftNote: str_(v[PC.col.note - 1]),
         approvedPrice: ap ? num_(v[ap.price - 1]) : null,
-        approvedOn: ap ? iso_(v[ap.on - 1]) : null
+        approvedOn: ap ? iso_(v[ap.on - 1]) : null,
+        offer: offerCol ? str_(v[offerCol - 1]).trim() : ''
       });
     }
   });
@@ -305,6 +309,28 @@ function recommend_(b) {
   log_([new Date(), '', '', '', 'Recommended prices written', '', '', '', written + ' rows', '', '']);
   SpreadsheetApp.flush();
   return { ok: true, written: written };
+}
+
+/** Sets (or clears) the "Offer" cell for one row, e.g. "2 for £3", "3 for 2", "BOGOF". Adds the column the first
+ *  time. Only that cell changes; the final price and Deliveroo are untouched. */
+function offer_(b) {
+  const text = String(b && b.offer !== undefined && b.offer !== null ? b.offer : '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const found = findRow_(b.tab, b.num, b.product);
+  if (!found.ok) return found;
+  const sh = found.sheet, r = found.row;
+  const cell = sh.getRange(r, headerCol_(sh, PC.offerHeader, 140));
+  const before = str_(cell.getValue());
+  cell.setValue(text);
+  log_([new Date(), sh.getName(), b.num, found.product, text ? 'Offer set' : 'Offer cleared', before, text, '', '', '', '']);
+  SpreadsheetApp.flush();
+  return { ok: true, offer: text };
+}
+
+/** The column with this header in row 4, or 0. */
+function findHeader_(sh, header) {
+  const lastCol = Math.max(sh.getLastColumn(), PC.col.note);
+  const head = sh.getRange(PC.headerRow, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  return head.indexOf(header) + 1;
 }
 
 /** Finds a column by its header in row 4, or adds it after the last used column (never over anything you typed). */
