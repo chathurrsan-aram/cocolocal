@@ -273,3 +273,47 @@ body:has(.pc-root) { background:#f4efe6 }
 .pc-offer-examples .pc-chip { cursor:pointer; border:0 }
 .pc-ok-text { color:var(--pc-good) }
 .pc-list-offer { display:block; font-size:.66rem; font-weight:700; text-transform:uppercase; color:var(--pc-good) }
+
+/* ---------- phones (21 Dec: Chat approves on the move) ---------- */
+@media (max-width: 900px) {
+  .pc-layout { grid-template-columns:minmax(0,1fr) }
+  .pc-main, .pc-card, .pc-choose, .pc-choose-main { min-width:0 }
+  .pc-top { grid-template-columns:minmax(0,1fr) }
+  .pc-progress { grid-row:auto }
+  .pc-top-actions { flex-wrap:wrap; gap:6px }
+  .pc-top-actions .pc-btn { min-height:36px; padding:0 12px; font-size:.82rem }
+  .pc-nav { gap:8px }
+  .pc-nav > span { flex:1; text-align:center; min-width:0 }
+  .pc-advance { width:100% }
+  /* 16px stops iPhone zooming in when a box is tapped */
+  .pc-offer-row input, .pc-search input, .pc-sort select { font-size:16px }
+  .pc-offer-row input { min-width:0; flex-basis:100% }
+  .pc-offer-row .pc-btn { flex:1 }
+  .pc-hero h2 { font-size:1.25rem; overflow-wrap:anywhere }
+  .pc-tags { flex-wrap:wrap }
+  .pc-chip { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+}
+@media (max-width: 480px) {
+  .pc-stats { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px }
+  .pc-picks { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+  .pc-rec-price { font-size:1.3rem }
+}
+@media (max-width: 900px) {
+  .pc-card, .pc-main, .pc-nearby, .pc-offer, .pc-rec, .pc-choose, .pc-choose-main, .pc-notes { grid-template-columns:minmax(0,1fr) }
+}
+@media (max-width: 900px) {
+  /* the top bar scrolls away on a phone instead of covering a third of the screen */
+  .pc-top { position:static; gap:10px }
+  /* price box first, the reference numbers after it */
+  .pc-card > * { order:3 }
+  .pc-card > .pc-hero { order:0 }
+  .pc-card > .pc-banner { order:1 }
+  .pc-card > .pc-choose { order:2 }
+  .pc-stats .pc-stat-quiet { display:none }
+  .pc-choose { padding:14px }
+}
+@media (max-width: 400px) {
+  .pc-hero { grid-template-columns:84px minmax(0,1fr); gap:12px }
+  .pc-photo { width:84px }
+  .pc-title, .pc-kicker, .pc-tags { min-width:0; max-width:100%; overflow-wrap:anywhere }
+}
