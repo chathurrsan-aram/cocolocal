@@ -4,7 +4,7 @@ import {
   DEFAULT_FEE, PICKUP_FEE, keptPerPound, deliverooMargin, shopMargin, breakdown, exactPriceForMargin, endIn9, niceUp,
   keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent, recommendPrice, niceDown, productRole,
 } from '../src/lib/price-checker/maths.ts';
-import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch } from '../src/lib/price-checker/model.ts';
+import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch, shopExcluded } from '../src/lib/price-checker/model.ts';
 import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
 import { sampleList } from '../src/lib/price-checker/sample.ts';
 
@@ -233,4 +233,18 @@ test('recommended price changes by kind of product', () => {
   assert.equal(recommendPrice({ ...b, category: 'Milk & eggs', current: 3.49, rivals: [] }).price, 2.49);
   assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, rivals: [] }).action, 'Check cost');
   assert.equal(recommendPrice({ ...b, current: null, rivals: [] }), null);
+});
+
+test('BP Westwood is never compared (Chat, 21 Dec)', () => {
+  assert.equal(shopExcluded('bp M&S Food - Westwood'), true);
+  assert.equal(shopExcluded('Londis - Kents Hill'), false);
+  const list = { ok: true, sheet: { name: 's', url: '', updated: '', timeZone: '' }, formulas: null, servedAt: '',
+    rows: [{ tab: 'Top 200', row: 5, num: 1, product: 'Coke 330', cost: 0.5, costFrom: '', vat: 0.2, shop: 1, shopMargin: null, marginAtShop: null, keepPrice: null,
+      sheetCompetitors: { sainsburys: null, coop: null, londis: null, premier: null }, onNow: null, onNowNote: '', final: 1.2, finalColour: '', finalNote: '', finalIsFormula: false, finalMargin: null, draftNote: '', approvedPrice: null, approvedOn: null }],
+    data: { name: 'd', url: '', created: '', items: [],
+      shops: [{ Shop: 'bp M&S Food - Westwood', Platform: 'Deliveroo' }, { Shop: 'Londis - Kents Hill', Platform: 'Deliveroo' }],
+      nearby: [{ '#': 1, Shop: 'bp M&S Food - Westwood', Platform: 'Deliveroo', Price: 0.9, Match: 'Exact' }, { '#': 1, Shop: 'Londis - Kents Hill', Platform: 'Deliveroo', Price: 1.5, Match: 'Exact' }] } };
+  const board = buildBoard(list);
+  assert.deepEqual(board.shops.map(s => s.shop), ['Londis - Kents Hill']);
+  assert.deepEqual(board.items[0].nearby.map(n => n.shop), ['Londis - Kents Hill']);
 });
