@@ -99,6 +99,8 @@ export interface Item {
   finalNote: string;
   /** The orange draft price of 14 Dec, to spot prices you changed in the sheet since. */
   draft14: number | null;
+  /** New items only: the first draft price (19 Dec rule), the base for the 20% raise cap. */
+  startDraft: number | null;
   onNow14: number | null;
   deliveroo: { price: number; name: string; label: string } | null;
   approvedPrice: number | null;
