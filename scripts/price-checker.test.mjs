@@ -233,6 +233,13 @@ test('recommended price changes by kind of product', () => {
   assert.equal(recommendPrice({ ...b, category: 'Milk & eggs', current: 3.49, rivals: [] }).price, 2.49);
   assert.equal(recommendPrice({ ...b, category: 'Soft drinks', current: 2.29, rivals: [] }).action, 'Check cost');
   assert.equal(recommendPrice({ ...b, current: null, rivals: [] }), null);
+  // vapes: basics rule with a same-pack rival, whatever the flavour says; with none the price stays (not cut on margin)
+  assert.equal(productRole('Vapes (18+)', 'Pixl Kit 8000 Cola Lime 20 mg'), 'basics');
+  assert.equal(productRole('', 'SKE Crystal Bar 600 Prefilled Pod Kit - Cola Ice'), 'basics');
+  const vape = { cost: 3, vat: 0.2, category: 'Vapes (18+)', product: 'SKE Crystal Bar 600 Prefilled Pod Kit - Lemon Lime' };
+  assert.equal(recommendPrice({ ...vape, current: 5.49, rivals: [{ price: 10.99, shop: 'Londis' }] }).price, 6.59);
+  const none = recommendPrice({ ...vape, current: 7.99, rivals: [] });
+  assert.equal(none.action, 'Keep'); assert.equal(none.price, 7.99);
 });
 
 test('BP Westwood is never compared (Chat, 21 Dec)', () => {

@@ -118,9 +118,16 @@ export function niceDown(price: number) {
 }
 
 export type ProductRole = 'basics' | 'impulse' | 'alcohol';
+/** Vapes, pods and nic salts (by the shop's category or the product name). */
+export function isVape(category: string, product = ''): boolean {
+  return /vap/i.test(category) || /\b(vapes?|prefilled pods?|pod kit|replacement pods?|refill pods?|nic ?salts?|nicsalts?|e-liquid|elf ?bar|elfliq|lost ?mary|ske (crystal )?bar|hayati|pixl|hyola|ivg ?2400|elux)\b/i.test(product);
+}
+
 export function productRole(category: string, product = ''): ProductRole {
   if (/alcohol|beer|wine|spirit|cider/i.test(category)) return 'alcohol';
   if (/\b(wine|vodka|gin|rum|whisky|whiskey|brandy|lager|beer|cider|ale|stout|prosecco)\b/i.test(product) && !/ginger (ale|beer)|root beer/i.test(product)) return 'alcohol';
+  // Vapes use the everyday-basics setting (match the cheapest same-pack rival), whatever the flavour name says ("Cola Ice").
+  if (isVape(category, product)) return 'basics';
   if (/soft drink|energy|confection|snack|crisp|sweet|chocolate/i.test(category)) return 'impulse';
   // Treats filed under groceries or frozen on Deliveroo (Pringles, ice cream) behave like snacks.
   if (/crisps?\b|pringles|chocolate|ice cream|cornetto|magnum|\bsweets?\b|biscuits?\b|cookies?\b|frappuccino|\bdrinks?\b|juice|\bwater\b|cola\b/i.test(product)) return 'impulse';
@@ -162,6 +169,12 @@ export function recommendPrice(input: {
   const rivals = input.rivals.filter(r => ok(r.price) && r.price > 0);
 
   if (!rivals.length) {
+    // Vapes: with no same-pack rival the draft price stays (as in the 21 Dec list). Cutting on margin alone could take
+    // a vape under the shop's own price, and other flavours of the same vape are shown for reference instead.
+    if (isVape(input.category ?? '', input.product ?? '')) {
+      if (m < cfg.minMargin) return { ...done(L, `Only ${Math.round(m * 100)}% over cost and no rival price seen: check the cost before anything else.`), action: 'Check cost' };
+      return done(L, 'No same-pack rival price seen, so the price stays. Vapes aren’t cut on margin alone; check “other flavour” prices nearby if there are any.');
+    }
     const target = niceUp((c * (1 + cfg.noRivalMargin)) / k);
     if (m < cfg.minMargin) return { ...done(L, `Only ${Math.round(m * 100)}% over cost and no rival price seen: check the cost before anything else.`), action: 'Check cost' };
     if (target <= L - 0.15) return done(target, `No same-pack rival price seen. ${Math.round(m * 100)}% over cost is high for ${ROLE_LABEL[role].toLowerCase()}; about ${Math.round(cfg.noRivalMargin * 100)}% is typical.`);
