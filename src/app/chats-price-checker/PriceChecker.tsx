@@ -868,11 +868,11 @@ function Similar({ rows, price }: { rows: NearbyPrice[]; price: number | null })
               return (
                 <tr key={`s-${n.shop}-${n.item}-${i}`}>
                   <td>{n.url ? <a href={n.url} target="_blank" rel="noreferrer">{n.shop}</a> : n.shop}<span className="pc-small pc-muted"> · {n.platform}</span></td>
-                  <td>{n.item}{n.offer ? <span className="pc-chip pc-chip-quiet">{n.offer}</span> : null}{n.note && /flavour|pack not/i.test(n.match) ? <span className="pc-small pc-muted"> {n.note}</span> : null}</td>
+                  <td>{n.item}{n.offer ? <span className="pc-chip pc-chip-quiet">{n.offer}</span> : null}{n.note && /flavour|pack not|may be the same/i.test(n.match) ? <span className="pc-small pc-muted"> {n.note}</span> : null}</td>
                   <td>{n.size || '–'}</td>
                   <td className="pc-num"><strong>{money(n.price)}</strong></td>
                   <td className="pc-num pc-muted">{diff === null ? '–' : `${diff > 0 ? '+' : ''}${(diff * 100).toFixed(0)}%`}</td>
-                  <td className="pc-small pc-seen">{seenLabel(n)}<span className="pc-chip pc-chip-info">{n.source || 'Check'}</span><span className="pc-chip pc-chip-quiet">{/other flavour/i.test(n.match) ? 'Other flavour' : /pack not/i.test(n.match) ? 'Pack not stated' : 'Similar, not same pack'}</span></td>
+                  <td className="pc-small pc-seen">{seenLabel(n)}<span className="pc-chip pc-chip-info">{n.source || 'Check'}</span><span className="pc-chip pc-chip-quiet">{/may be the same/i.test(n.match) ? 'Maybe the same: check' : /(other|another) flavour/i.test(n.match) ? 'Other flavour' : /pack not/i.test(n.match) ? 'Pack not stated' : 'Similar, not same pack'}</span></td>
                 </tr>
               );
             })}
