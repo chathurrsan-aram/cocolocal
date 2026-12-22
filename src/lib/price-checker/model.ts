@@ -115,6 +115,7 @@ export function buildBoard(list: ListResponse, mode: Board['mode'] = 'live'): Bo
       finalIsFormula: row.finalIsFormula,
       finalNote: row.finalNote,
       draft14: num(extra['Draft price (14 Dec)']),
+      startDraft: num(extra['Starting draft price']),
       onNow14: row.onNow,
       deliveroo: deliverooPrice === null ? null : { price: deliverooPrice, name: text(extra['Name on Deliveroo']), label: text(extra['Export']) },
       approvedPrice: row.approvedPrice,
@@ -174,7 +175,8 @@ const shopName = (shop: string) => shop.split(/,| - /)[0].replace(/@.*$/, '').tr
  *  Deliveroo rivals' newest prices. Used by the page and when writing the "Recommended price" column. */
 export function recommendFor(item: Item, fee: number) {
   return recommendPrice({
-    current: item.final ?? item.deliveroo?.price ?? null, cost: item.cost, vat: item.vat, fee,
+    // New items: the 20% raise cap counts from the first draft, so a draft that already holds a raise isn't raised again.
+    current: item.startDraft ?? item.final ?? item.deliveroo?.price ?? null, cost: item.cost, vat: item.vat, fee,
     category: item.category, product: item.product, topSeller: /top 200/i.test(item.tab), packPrice: item.packPrice,
     rivals: item.nearby.filter(comparable).map(n => ({ price: n.price, shop: shopName(n.shop) })),
   });

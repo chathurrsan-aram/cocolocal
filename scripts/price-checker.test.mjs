@@ -4,7 +4,7 @@ import {
   DEFAULT_FEE, PICKUP_FEE, keptPerPound, deliverooMargin, shopMargin, breakdown, exactPriceForMargin, endIn9, niceUp,
   keepShopMarginPrice, marginExample, feeFromFormula, parsePrice, money, percent, recommendPrice, niceDown, productRole, parseOffer,
 } from '../src/lib/price-checker/maths.ts';
-import { buildBoard, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch, shopExcluded } from '../src/lib/price-checker/model.ts';
+import { buildBoard, recommendFor, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch, shopExcluded } from '../src/lib/price-checker/model.ts';
 import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
 import { sampleList } from '../src/lib/price-checker/sample.ts';
 
@@ -240,6 +240,17 @@ test('recommended price changes by kind of product', () => {
   assert.equal(recommendPrice({ ...vape, current: 5.49, rivals: [{ price: 10.99, shop: 'Londis' }] }).price, 6.59);
   const none = recommendPrice({ ...vape, current: 7.99, rivals: [] });
   assert.equal(none.action, 'Keep'); assert.equal(none.price, 7.99);
+});
+
+test('new items: the raise cap counts from the first draft, not a draft that already holds a raise', () => {
+  const list = { ok: true, sheet: { name: 's', url: '', updated: '', timeZone: '' }, formulas: null, servedAt: '',
+    rows: [{ tab: 'New items', row: 5, num: 7, product: 'Test vape kit', cost: 2, costFrom: '', vat: 0.2, shop: 6, shopMargin: null, marginAtShop: null, keepPrice: null,
+      sheetCompetitors: { sainsburys: null, coop: null, londis: null, premier: null }, onNow: null, onNowNote: '', final: 6, finalColour: '#fde2c4', finalNote: '', finalIsFormula: false, finalMargin: null, draftNote: '', approvedPrice: null, approvedOn: null }],
+    data: { name: 'd', url: '', created: '', items: [{ '#': 7, Category: 'Vapes (18+)', 'Starting draft price': 5 }], shops: [{ Shop: 'Shop A', Platform: 'Deliveroo' }],
+      nearby: [{ '#': 7, Shop: 'Shop A', Platform: 'Deliveroo', Price: 10, Match: 'Exact (brand, product and size)' }] } };
+  const board = buildBoard(list);
+  // 20% over the first draft (5) is 6; from the orange draft (6) it would have been 7.19
+  assert.equal(recommendFor(board.items[0], board.fee).price, 5.99);
 });
 
 test('BP Westwood is never compared (Chat, 21 Dec)', () => {
