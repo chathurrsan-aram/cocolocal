@@ -23,7 +23,7 @@ const VAPES: Array<{ label: string; re: RegExp; one?: string }> = [
   { label: 'PIXL nic salts', re: /^pi?xe?l (nic ?salts?|ncsalts)\b/, one: 'liquid' },
   { label: 'PIXL Duo', re: /^pixl duo\b/ },
   { label: 'PIXL 8000', re: /^pixl\b.*\b(8000|8k|kit8000|kit|pods?|podxl)\b/ },
-  { label: 'SKE Crystal nic salts', re: /^(ske|crystal) (nic salts?|liquid|10 mg)|^crystal liquid/, one: 'liquid' },
+  { label: 'SKE Crystal nic salts', re: /^(ske )?(crystal )?(nic salts?|liquid|10 mg)/, one: 'liquid' },
   { label: 'SKE Crystal 6000', re: /^(ske|crystal|ctal)\b.*(\b6000\b|cl6000)/ },
   { label: 'SKE Crystal Bar 600', re: /^ske (crystal )?(bar|600)\b/ },
   { label: 'Lost Mary BM6000', re: /^lost ?mary\b.*(bm6000|6k\b)/ },

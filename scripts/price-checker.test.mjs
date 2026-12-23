@@ -298,6 +298,9 @@ test('flavours of one vape share a group; kits, refill pods and other sizes do n
   assert.notEqual(kit, key('Lost Mary BM6000 Replacement Pod - Grape - 20 mg/ml, 2 ml + 10 ml refill'));
   assert.notEqual(kit, key('Lost Mary BM600 Prefilled Pod Kit - Grape - 20 mg/ml, 2 ml'));
   assert.equal(key('Pixl 8K Pods Cherry Ice'), key('PIXL 8000 Replacement Pods - Lemon Lime - 20 mg/ml, 2 ml + 10 ml refill'));
+  assert.equal(key('SKE Crystal Nic Salt E-Liquid - Cherry Ice - 10 mg/ml, 10 ml'), key('Crystal 10 mg Cherry Ice'));
+  assert.notEqual(key('SKE Crystal Nic Salt E-Liquid - Cherry Ice - 10 ml'), key('SKE Crystal Bar 600 Prefilled Pod Kit - Cherry Ice - 2 ml'));
+  assert.notEqual(key('Hyola Pro Max 8000 Prefilled Pod Kit - Peach - 20 mg/ml, 2 ml + 8 ml refill'), key('Hyola Pro Max 8000 Replacement Pod - Peach - 20 mg/ml, 2 ml + 8 ml refill'));
   assert.equal(key('Mystery Vape Blue Ice'), null);
   assert.equal(key('Monster Energy Original 500 ml', ''), key('Monster Ultra Ruby Red', ''));
   assert.notEqual(key('Fanta Orange 500 ml', ''), key('Fanta Orange 2 L', ''));
