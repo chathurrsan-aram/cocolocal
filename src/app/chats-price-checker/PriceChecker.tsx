@@ -5,8 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PICKUP_FEE, breakdown, deliverooMargin, marginExample, money, parsePrice, percent, ROLE_LABEL, parseOffer } from '@/lib/price-checker/maths';
 import { applyUpdate, cheapestExact, comparable, recommendFor } from '@/lib/price-checker/model';
 import type { Board, Item, NearbyPrice, RowUpdate } from '@/lib/price-checker/types';
+import { suggestFor, varietyGroups, varietyName, type Suggestion, type VarietyGroup } from '@/lib/price-checker/variety';
 
-type Filter = 'review' | 'approved' | 'changed' | 'all' | 'removed';
+type Filter = 'review' | 'prefilled' | 'approved' | 'changed' | 'all' | 'removed';
 type Toast = { kind: 'ok' | 'bad' | 'info'; text: string; action?: { label: string; run: () => void } } | null;
 /** One sheet write waiting its turn. Writes go one at a time, in the order Chat made them, while he carries on. */
 type Job = { key: string; run: () => Promise<void> };
@@ -18,6 +19,7 @@ const REFRESH_MS = 90_000;
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'review', label: 'To approve' },
+  { id: 'prefilled', label: 'Pre-filled' },
   { id: 'approved', label: 'Approved' },
   { id: 'changed', label: 'Changed in sheet' },
   { id: 'all', label: 'All' },
@@ -150,23 +152,40 @@ export default function PriceChecker() {
 
   // ---------- lists ----------
   const items = useMemo(() => board?.items ?? [], [board]);
+  // Same product, different flavour: once one is approved, the rest are pre-filled with its price (see variety.ts).
+  const groups = useMemo(() => varietyGroups(items), [items]);
+  const suggestions = useMemo(() => {
+    const out = new Map<string, Suggestion>();
+    for (const i of items) {
+      const s = suggestFor(i, groups.get(i.key), board?.fee ?? 0.35);
+      if (s) out.set(i.key, s);
+    }
+    return out;
+  }, [items, groups, board?.fee]);
+  /** The pre-filled price an item shows, unless Chat has typed his own. */
+  const prefillOf = useCallback((key: string) => {
+    const s = suggestions.get(key);
+    return s?.kind === 'fill' && typed[key] === undefined ? s : null;
+  }, [suggestions, typed]);
+
   const counts = useMemo(() => ({
+    prefilled: items.filter(i => prefillOf(i.key)).length,
     review: items.filter(i => inFilter(i, 'review')).length,
     approved: items.filter(i => inFilter(i, 'approved')).length,
     changed: items.filter(i => inFilter(i, 'changed')).length,
     all: items.filter(i => !i.removed).length,
     removed: items.filter(i => i.removed).length,
-  }), [items]);
+  }), [items, prefillOf]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = items.filter(i => inFilter(i, filter) && (!q || i.product.toLowerCase().includes(q) || String(i.num) === q || i.barcodes.some(b => b.includes(q))));
+    const list = items.filter(i => (filter === 'prefilled' ? prefillOf(i.key) !== null : inFilter(i, filter)) && (!q || i.product.toLowerCase().includes(q) || String(i.num) === q || i.barcodes.some(b => b.includes(q))));
     if (sortBy === 'sheet') return list;
     const dir = sortBy === 'price-desc' ? -1 : 1;
     // Items with no price go last either way; ties keep sheet order.
     return list.map((i, at) => ({ i, at, p: sortPrice(i) })).sort((a, b) =>
       a.p === null ? (b.p === null ? a.at - b.at : 1) : b.p === null ? -1 : (a.p - b.p) * dir || a.at - b.at).map(x => x.i);
-  }, [items, filter, query, sortBy]);
+  }, [items, filter, query, sortBy, prefillOf]);
 
   // Pick up where Chat left off, else the best seller still to approve.
   useEffect(() => {
@@ -209,7 +228,7 @@ export default function PriceChecker() {
   }, [visible, position]);
 
   // ---------- typing ----------
-  const text = item ? typed[item.key] ?? (item.approvedPrice ?? item.final)?.toFixed(2) ?? '' : '';
+  const text = item ? typed[item.key] ?? (prefillOf(item.key)?.price ?? item.approvedPrice ?? item.final)?.toFixed(2) ?? '' : '';
   const setText = (value: string) => {
     if (!item) return;
     const next = { ...typed, [item.key]: value };
@@ -279,15 +298,46 @@ export default function PriceChecker() {
     return (rest[Math.max(0, position)] ?? rest[0])?.key ?? '';
   };
 
+  // After an approval, the other flavours come up one after another (each once), then the list carries on from where it was.
+  const run = useRef<{ group: string; back: string; shown: Set<string> } | null>(null);
+  const nextAfterApproval = (key: string) => {
+    const group = groups.get(key);
+    if (!group || filter === 'approved' || filter === 'removed') return nextAfter(key);
+    const inGroup = new Set(group.items.map(i => i.key));
+    const waiting = [...visible.slice(position + 1), ...visible.slice(0, Math.max(0, position))].filter(i => i.key !== key && inFilter(i, 'review'));
+    if (run.current?.group !== group.key) run.current = { group: group.key, back: waiting.find(i => !inGroup.has(i.key))?.key ?? '', shown: new Set() };
+    const { back, shown } = run.current;
+    shown.add(key);
+    const flavour = waiting.find(i => inGroup.has(i.key) && !shown.has(i.key));
+    if (flavour) { shown.add(flavour.key); return flavour.key; }
+    run.current = null;
+    return waiting.some(i => i.key === back) ? back : nextAfter(key);
+  };
+
+  /** How many other flavours will take this price once the item is approved. */
+  const willFill = (target: Item, p: number) => {
+    const group = groups.get(target.key);
+    if (!group || !board) return 0;
+    const approved: Item = { ...target, approval: 'approved', approvedPrice: p, approvedOn: new Date().toISOString() };
+    const after = { ...group, items: group.items.map(i => (i.key === target.key ? approved : i)) };
+    return after.items.filter(i => {
+      const s = typed[i.key] === undefined ? suggestFor(i, after, board.fee) : null;
+      return s?.kind === 'fill' && s.from.key === target.key;
+    }).length;
+  };
+
   const approve = () => {
     if (!item || !price || pending[item.key] || item.finalIsFormula) return;
     const target = item, p = price, typedText = typed[item.key];
-    const nextKey = advance ? nextAfter(target.key) : '';
+    const nextKey = advance ? nextAfterApproval(target.key) : '';
+    const filled = willFill(target, p);
     setNotice(n => { const c = { ...n }; delete c[target.key]; return c; });
     setItem(target.key, i => ({ ...i, final: p, finalSource: 'yours', approvedPrice: p, approvedOn: new Date().toISOString(), approval: 'approved' }));
     clearTyped(target.key);
     if (nextKey) go(nextKey);
-    setToast({ kind: 'ok', text: `Approved #${target.num} ${target.product} at ${money(p)}. Saving to your sheet in the background.`, action: { label: 'Undo', run: () => undo(target) } });
+    setToast({ kind: 'ok', text: filled
+      ? `Approved #${target.num} at ${money(p)}. ${filled} other ${filled === 1 ? 'flavour' : 'flavours'} pre-filled, check and approve each.`
+      : `Approved #${target.num} ${target.product} at ${money(p)}. Saving to your sheet in the background.`, action: { label: 'Undo', run: () => undo(target) } });
     enqueue(target.key, async () => {
       const j = await post('/api/price-checker/approve', { tab: target.tab, num: target.num, product: target.product, price: p, expected: target.final });
       if (j.ok) { replaceItem(target.key, j.row); return; }
@@ -439,14 +489,14 @@ export default function PriceChecker() {
             {visible.map(i => (
               <li key={i.key}>
                 <button className={`pc-list-item${i.key === currentKey ? ' is-current' : ''}`} onClick={() => go(i.key)} aria-current={i.key === currentKey ? 'true' : undefined}>
-                  <span className={`pc-dot pc-dot-${i.approval}`} aria-hidden />
+                  <span className={`pc-dot pc-dot-${prefillOf(i.key) ? 'prefilled' : i.approval}`} aria-hidden />
                   <span className="pc-list-num">#{i.num}</span>
                   <span className="pc-list-name">{i.product}</span>
-                  <span className="pc-list-price">{money(i.approvedPrice ?? i.final)}{i.offer && <span className="pc-list-offer" title={i.offer}>offer</span>}</span>
+                  <span className={`pc-list-price${prefillOf(i.key) ? ' is-prefilled' : ''}`}>{money(prefillOf(i.key)?.price ?? i.approvedPrice ?? i.final)}{prefillOf(i.key) && <span className="pc-list-prefilled">pre-filled</span>}{i.offer && <span className="pc-list-offer" title={i.offer}>offer</span>}</span>
                 </button>
               </li>
             ))}
-            {!visible.length && <li className="pc-empty">{filter === 'review' && !query ? 'Everything is approved. Nice work.' : filter === 'removed' && !query ? 'Nothing removed. Items you remove show here, and you can put them back.' : 'Nothing matches.'}</li>}
+            {!visible.length && <li className="pc-empty">{filter === 'review' && !query ? 'Everything is approved. Nice work.' : filter === 'prefilled' && !query ? 'Nothing pre-filled. Approve one flavour and the matching ones show here.' : filter === 'removed' && !query ? 'Nothing removed. Items you remove show here, and you can put them back.' : 'Nothing matches.'}</li>}
           </ol>
         </aside>
 
@@ -471,6 +521,13 @@ export default function PriceChecker() {
               priceInput={priceInput}
               saving={Boolean(pending[item.key])}
               notice={notice[item.key]}
+              suggestion={suggestions.get(item.key) ?? null}
+              prefilled={prefillOf(item.key) !== null}
+              group={groups.get(item.key) ?? null}
+              suggestions={suggestions}
+              typed={typed}
+              onOpen={go}
+              onClearTyped={() => clearTyped(item.key)}
               onApprove={approve}
               onUndo={() => undo(item)}
               onRemove={() => setRemoved(item, true)}
@@ -502,8 +559,10 @@ function ItemCard(props: {
   item: Item; board: Board; fee: number; text: string; price: number | null; setText: (v: string) => void;
   priceInput: React.RefObject<HTMLInputElement | null>; saving: boolean; notice?: string; onApprove: () => void; onUndo: () => void; onOfferSaved: (offer: string) => void;
   onRemove: () => void; onRestore: () => void;
+  suggestion: Suggestion | null; prefilled: boolean; group: VarietyGroup | null; suggestions: Map<string, Suggestion>; typed: Record<string, string>;
+  onOpen: (key: string) => void; onClearTyped: () => void;
 }) {
-  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo, onOfferSaved, onRemove, onRestore } = props;
+  const { item, board, fee, text, price, setText, priceInput, saving, notice, onApprove, onUndo, onOfferSaved, onRemove, onRestore, suggestion, prefilled, group, suggestions, typed, onOpen, onClearTyped } = props;
   const hasCost = item.cost !== null && item.cost > 0;
   const margin = price !== null ? deliverooMargin(price, item.cost, item.vat, fee) : null;
   const pickupMargin = price !== null ? deliverooMargin(price, item.cost, item.vat, PICKUP_FEE) : null;
@@ -560,8 +619,9 @@ function ItemCard(props: {
       <section className="pc-choose" aria-labelledby="pc-choose-title">
         <div className="pc-choose-main">
           <h3 id="pc-choose-title">Your Deliveroo price</h3>
+          {suggestion && <PrefillNote item={item} suggestion={suggestion} prefilled={prefilled} price={price} setText={setText} onClearTyped={onClearTyped} />}
           <div className="pc-price-row">
-            <label className="pc-price-field">
+            <label className={`pc-price-field${prefilled ? ' is-prefilled' : ''}`}>
               <span className="pc-sr">Your Deliveroo price in pounds</span>
               <span className="pc-pound" aria-hidden>£</span>
               <input ref={priceInput} inputMode="decimal" autoComplete="off" spellCheck={false} value={text}
@@ -615,8 +675,8 @@ function ItemCard(props: {
         </div>
 
         <div className="pc-approve">
-          <button className="pc-btn pc-btn-primary pc-btn-big" onClick={onApprove} disabled={!price || saving || item.finalIsFormula}>
-            {saving ? 'Saving to your sheet…' : price ? `Approve ${money(price)}` : 'Approve'}
+          <button className={`pc-btn pc-btn-primary pc-btn-big${prefilled ? ' is-prefilled' : ''}`} onClick={onApprove} disabled={!price || saving || item.finalIsFormula}>
+            {saving ? 'Saving to your sheet…' : price ? `Approve ${prefilled ? 'pre-filled ' : ''}${money(price)}` : 'Approve'}
           </button>
           <p className="pc-small pc-muted">
             {item.finalIsFormula ? 'This cell has a formula in the sheet, so it can only be changed there.' :
@@ -635,6 +695,8 @@ function ItemCard(props: {
         </div>
       </section>
 
+      {group && <Flavours item={item} group={group} suggestions={suggestions} typed={typed} onOpen={onOpen} />}
+
       <OfferBox item={item} fee={fee} price={price ?? item.final} onSaved={onOfferSaved} />
 
       <Nearby item={item} price={price} shops={board.shops} />
@@ -646,6 +708,62 @@ function ItemCard(props: {
         </section>
       )}
     </article>
+  );
+}
+
+// ---------- same product, other flavours ----------
+
+/** Says where a pre-filled price came from, or offers it when something about this item is different. */
+function PrefillNote({ item, suggestion, prefilled, price, setText, onClearTyped }: {
+  item: Item; suggestion: Suggestion; prefilled: boolean; price: number | null; setText: (v: string) => void; onClearTyped: () => void;
+}) {
+  const from = <>#{suggestion.from.num} {varietyName(suggestion.from.product)}</>;
+  if (prefilled) {
+    return (
+      <div className="pc-prefill">
+        <p><strong>Pre-filled {money(suggestion.price)}</strong> from {from}, which you approved. This one isn’t approved yet.</p>
+        {item.final !== null && Math.abs(item.final - suggestion.price) > 0.004 && <button className="pc-btn pc-btn-prefill" onClick={() => setText(item.final!.toFixed(2))}>Use the sheet’s {money(item.final)} instead</button>}
+      </div>
+    );
+  }
+  if (price !== null && Math.abs(price - suggestion.price) < 0.004) return null;
+  return (
+    <div className="pc-prefill is-offer">
+      <p>You approved {from} at <strong>{money(suggestion.price)}</strong>.{suggestion.kind === 'check' && <> Not pre-filled here because {suggestion.why}.</>}</p>
+      <button className="pc-btn pc-btn-prefill" onClick={() => (suggestion.kind === 'fill' ? onClearTyped() : setText(suggestion.price.toFixed(2)))}>Use {money(suggestion.price)}</button>
+    </div>
+  );
+}
+
+/** Every flavour in the group with its price and where it stands. Tap one to open it. */
+function Flavours({ item, group, suggestions, typed, onOpen }: { item: Item; group: VarietyGroup; suggestions: Map<string, Suggestion>; typed: Record<string, string>; onOpen: (key: string) => void }) {
+  const rows = group.items.map(i => {
+    const s = suggestions.get(i.key);
+    const own = parsePrice(typed[i.key] ?? '');
+    if (i.approval === 'approved') return { i, state: 'approved', label: 'Approved', price: i.approvedPrice };
+    if (own !== null) return { i, state: 'todo', label: 'Typed, not approved', price: own };
+    if (s?.kind === 'fill') return { i, state: 'prefilled', label: 'Pre-filled', price: s.price };
+    if (s?.kind === 'check') return { i, state: 'check', label: 'Not pre-filled, check it', price: i.final };
+    return { i, state: 'todo', label: i.approval === 'changed' ? 'Changed in sheet' : 'To approve', price: i.final };
+  });
+  const count = (state: string) => rows.filter(r => r.state === state).length;
+  const summary = [[count('approved'), 'approved'], [count('prefilled'), 'pre-filled'], [count('check'), 'to check'], [count('todo'), 'to approve']].filter(([n]) => n).map(([n, l]) => `${n} ${l}`).join(' · ');
+  return (
+    <details className="pc-flavours" open={rows.length <= 8}>
+      <summary><strong>Same product: {group.label}</strong><span className="pc-small pc-muted">{rows.length} items · {summary}</span></summary>
+      {!count('approved') && <p className="pc-small">Approve any one of these and the matching ones are pre-filled with its price. You still approve each one.</p>}
+      <ul>
+        {rows.map(({ i, state, label, price }) => (
+          <li key={i.key}>
+            <button className={`pc-flavour is-${state}`} onClick={() => onOpen(i.key)} disabled={i.key === item.key} aria-current={i.key === item.key ? 'true' : undefined}>
+              <span className="pc-flavour-name">{varietyName(i.product)}</span>
+              <span className="pc-flavour-price">{money(price)}</span>
+              <span className="pc-flavour-state">{i.key === item.key ? `This one · ${label.toLowerCase()}` : label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

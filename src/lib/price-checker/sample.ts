@@ -11,6 +11,10 @@ const rows: Array<Partial<SheetRow> & { num: number; product: string; cost: numb
   { num: 4, product: 'Sample salted crisps 150 g', cost: 1.2, vat: 0.2, shop: 2.2, final: 2.99, colour: '#fde2c4', draftNote: 'Capped at 10% above the dearer supermarket' },
   { num: 5, product: 'Sample white bread 800 g', cost: 1.1, vat: 0, shop: 1.65, final: 1.99, colour: '#fde2c4', draftNote: 'Draft: 25% margin, rounded up to end in 9' },
   { num: 6, product: 'Sample lager 4 x 440 ml', cost: 4.2, vat: 0.2, shop: 6.49, final: 8.99, colour: '#fde2c4', draftNote: 'Cost not from an invoice, check it' },
+  // Made-up prices for a range with several flavours, to try "price one, pre-fill the rest".
+  ...['Berry Ice', 'Cherry Ice', 'Lemon Lime', 'Cola', 'Mint'].map((flavour, i) => ({
+    num: 7 + i, product: `Pixl 8000 Prefilled Pod Kit - ${flavour} - 20 mg/ml, 2 ml + 10 ml refill`, cost: 3 + i * 0.1, vat: 0.2, shop: flavour === 'Mint' ? 6 : 9, final: 9.99 + i * 0.1, colour: '#fde2c4', draftNote: 'Sample' })),
+  { num: 12, product: 'Pixl 8000 Replacement Pods - Berry Ice - 20 mg/ml, 2 ml + 10 ml refill', cost: 2, vat: 0.2, shop: 6, final: 6.99, colour: '#fde2c4', draftNote: 'Sample' },
 ];
 
 export function sampleList(): ListResponse {

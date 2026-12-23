@@ -7,6 +7,7 @@ import {
 import { buildBoard, recommendFor, applyUpdate, approvalState, finalSource, cheapestExact, orderNearby, safeUrl, isExactMatch, shopExcluded } from '../src/lib/price-checker/model.ts';
 import { authConfig, checkPassword, signCookie, verifyCookie, allowAttempt, isSameOrigin, SAMPLE_PASSWORD } from '../src/lib/price-checker/auth.ts';
 import { sampleList } from '../src/lib/price-checker/sample.ts';
+import { suggestFor, varietyGroups, varietyLine } from '../src/lib/price-checker/variety.ts';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -107,7 +108,7 @@ test('approval state follows the sheet', () => {
 
 test('board joins rows with photos, export prices and nearby prices; only exact matches count as cheapest', () => {
   const board = buildBoard(sampleList(), 'demo');
-  assert.equal(board.items.length, 6);
+  assert.equal(board.items.length, 12);
   assert.equal(board.fee, 0.35);
   assert.equal(board.feeFromSheet, true);
   const cola = board.items.find(i => i.num === 2);
@@ -280,4 +281,53 @@ test('offers are read from the Offer column text', () => {
   assert.equal(parseOffer('meal deal with crisps', 2), null);
   assert.equal(parseOffer('', 2), null);
   assert.equal(parseOffer('BOGOF', null), null);
+});
+
+// ---------- same product, other flavours (made-up costs and prices) ----------
+const flavour = (num, product, over = {}) => ({
+  key: `T:${num}`, tab: 'T', num, product, category: 'Vapes (18+)', cost: 2, vat: 0.2, shop: 8, final: 9, finalSource: 'draft', finalIsFormula: false,
+  approval: 'none', approvedPrice: null, approvedOn: null, packPrice: null, removed: false, ...over,
+});
+const approvedAt = (price, on) => ({ approval: 'approved', approvedPrice: price, approvedOn: on, final: price, finalSource: 'yours' });
+const suggestIn = items => { const g = varietyGroups(items); return i => suggestFor(i, g.get(i.key), 0.35); };
+
+test('flavours of one vape share a group; kits, refill pods and other sizes do not', () => {
+  const key = (product, category = 'Vapes (18+)') => varietyLine({ product, category })?.key ?? null;
+  const kit = key('Lost Mary BM6000 Prefilled Pod Kit - Grape - 20 mg/ml, 2 ml + 10 ml refill');
+  assert.equal(kit, key('Lost Mary BM6000 Prefilled Pod Kit - Cola - 20 mg/ml, 2 ml + 10 ml refill'));
+  assert.notEqual(kit, key('Lost Mary BM6000 Replacement Pod - Grape - 20 mg/ml, 2 ml + 10 ml refill'));
+  assert.notEqual(kit, key('Lost Mary BM600 Prefilled Pod Kit - Grape - 20 mg/ml, 2 ml'));
+  assert.equal(key('Pixl 8K Pods Cherry Ice'), key('PIXL 8000 Replacement Pods - Lemon Lime - 20 mg/ml, 2 ml + 10 ml refill'));
+  assert.equal(key('Mystery Vape Blue Ice'), null);
+  assert.equal(key('Monster Energy Original 500 ml', ''), key('Monster Ultra Ruby Red', ''));
+  assert.notEqual(key('Fanta Orange 500 ml', ''), key('Fanta Orange 2 L', ''));
+  assert.notEqual(key('Coca-Cola Original Taste Can 330 ml', ''), key('Coca-Cola Zero Sugar Cans 8 x 330 ml', ''));
+  assert.equal(key('Fanta Blue', ''), null, 'no size in the name, no group');
+  assert.equal(key('Plain Cider 500 ml', ''), key('Plain Cider 500 ml  (second Deliveroo listing; costs from Plain Cider 500 ml)', ''));
+});
+
+test('the newest approval pre-fills the other flavours, without approving them', () => {
+  const items = [
+    flavour(1, 'PIXL 8000 Prefilled Pod Kit - Grape', approvedAt(10.99, '2026-12-23T10:00:00.000Z')),
+    flavour(2, 'PIXL 8000 Prefilled Pod Kit - Cola', approvedAt(11.49, '2026-12-23T11:00:00.000Z')),
+    flavour(3, 'PIXL 8000 Prefilled Pod Kit - Mint'),
+    flavour(4, 'PIXL 8000 Prefilled Pod Kit - Lime', { final: 7.77, finalSource: 'yours' }),
+    flavour(5, 'PIXL 8000 Replacement Pods - Mint'),
+    flavour(6, 'PIXL 8000 Prefilled Pod Kit - Peach', { removed: true }),
+  ];
+  const suggest = suggestIn(items);
+  const s = suggest(items[2]);
+  assert.deepEqual([s.kind, s.price, s.from.num], ['fill', 11.49, 2]);
+  assert.equal(items[2].approval, 'none');
+  for (const i of [0, 1, 3, 4, 5]) assert.equal(suggest(items[i]), null, `item ${i + 1}`);
+});
+
+test('a flavour that looks different is offered the price, not pre-filled', () => {
+  const kit = (n, over) => flavour(n, `PIXL 8000 Prefilled Pod Kit - Flavour ${n}`, over);
+  const items = [kit(1, approvedAt(9.99, '2026-12-23T10:00:00.000Z')), kit(2, { shop: 5 }), kit(3, { packPrice: 8 }), kit(4, { cost: 9 }), kit(5, { cost: 2.4 })];
+  const suggest = suggestIn(items);
+  assert.deepEqual(items.slice(1).map(i => suggest(i).kind), ['check', 'check', 'check', 'fill']);
+  assert.match(suggest(items[1]).why, /shop price/);
+  assert.match(suggest(items[2]).why, /printed/);
+  assert.match(suggest(items[3]).why, /lose money/);
 });
