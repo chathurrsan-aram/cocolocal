@@ -49,15 +49,83 @@ async function init(){
  if(!cards.includes(digest)){
   hide('invalid',false);el('status').textContent='Card not recognised';return
  }
- function update(){
-  const now=Date.now();
-  hide('expired',now<deadline);
-  hide('ready',now<opening||now>=deadline);
-  hide('waiting',now>=opening);
-  el('status').textContent=now>=deadline?'Coco Local · Benfleet':'One gift per card · Collect by 31 December 2026';
-  if(now<opening)tick()
+ const modal=el('details'), parcel=document.querySelector('.parcel'), home=parcel.parentElement;
+ let busy=false,registered=false,finished=false,after=false,personal='';
+ const later=()=>Date.now()>=opening;
+ function message(text){el('hint').textContent=text}
+ function controls(){
+  el('begin').textContent=busy?'Just a moment…':after?'Open my present →':registered?'Name saved ✓':'Add my name →';
+  el('begin').disabled=busy||(!after&&registered);
+  el('submit').textContent=busy?'Saving…':after?'Open my present →':'Save my name';
+  el('submit').disabled=busy;
  }
- update();setInterval(update,1000)
+ async function reveal(){
+  if(finished && !el('theatre').hidden)return;
+  finished=true;
+  modal.close();
+  const stage=el('theatre');
+  if(!reduced.matches){
+   stage.append(parcel);hide('theatre',false);
+   for(let i=0;i<78;i++){
+    const star=document.createElement('i'),angle=i*2.39996,r=(.18+Math.random()*.52)*Math.min(innerWidth*1.25,innerHeight);
+    const x=Math.cos(angle)*r,y=Math.sin(angle)*r;
+    star.textContent=['✦','·','✧','✶'][i%4];
+    star.style.fontSize=(11+Math.random()*22)+'px';el('dust').append(star);
+    star.animate([{opacity:0,transform:'scale(.1)'},{opacity:1,offset:.16},{opacity:.95,offset:.52,transform:'translate('+x*.8+'px,'+(y*.8-40)+'px) rotate(90deg)'},{opacity:0,transform:'translate('+x+'px,'+(y+80)+'px) rotate(195deg) scale(.35)'}],{duration:1000+Math.random()*680,delay:865+Math.random()*130,fill:'both',easing:'cubic-bezier(.12,.53,.48,1)'});
+   }
+   await new Promise(r=>setTimeout(r,2050));
+  }
+  ['entry','waiting','ready'].forEach(id=>hide(id));
+  el('greeting').textContent=personal?', '+personal:'';
+  home.append(parcel);home.classList.add('unwrapped');
+  hide('result',false);el('result').focus({preventScroll:true});el('result').scrollIntoView({block:'nearest'});
+  if(!stage.hidden)await new Promise(r=>setTimeout(r,600));
+  hide('theatre');el('dust').replaceChildren();
+ }
+ async function request(action){
+  if(busy||finished)return;
+  const name=el('first').value.trim(),email=el('email').value.trim();
+  if(action==='save'&&!/^\p{L}[\p{L}\p{M} .’'\-]{0,39}$/u.test(name)){
+   el('error').textContent='Please enter a first name using letters.';return;
+  }
+  busy=true;controls();message('');el('error').textContent='';
+  try{
+   const payload=action==='save'?{token,action,name,email}:{token,action};
+   const res=await fetch('/api/christmas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(24000)});
+   if(!res.ok)throw Error();
+   const d=await res.json();
+   if(d.state==='invalid')throw Error('invalid');
+   if(d.state==='expired'){modal.close();finished=true;['entry','waiting','ready'].forEach(id=>hide(id));hide('expired',false);return}
+   if(action==='save'){personal=name;modal.close();el('save').reset()}
+   if(d.state==='opened'){
+    el('gift').textContent=d.gift;el('number').textContent='Card '+d.card;
+    await reveal();return;
+   }
+   registered=d.registered;
+   if(!registered&&action==='open')modal.showModal();
+   else if(after&&d.state==='waiting')message('We’re getting your gift ready. Keep your card and try again shortly.');
+   else if(registered&&!after)message('Scan this card again on Christmas Day.');
+  }catch(e){
+   const msg=e.message==='invalid'?'Check your name and email, or leave email blank.':'Couldn’t connect. Please try again.';
+   if(modal.open)el('error').textContent=msg;else message(msg);
+  }finally{busy=false;controls()}
+ }
+ el('begin').onclick=()=>after?request('open'):modal.showModal();
+ el('later').onclick=()=>modal.close();
+ el('save').onsubmit=e=>{e.preventDefault();request('save')};
+ el('replay').onclick=()=>{home.classList.remove('unwrapped');hide('result');reveal()};
+ function update(){
+  if(finished)return;
+  const expired=Date.now()>=deadline;
+  hide('expired',!expired);hide('entry',expired);
+  if(expired){modal.close();hide('ready');hide('waiting');return}
+  if(after!==later()){after=later();message('');controls()}
+  hide('waiting',after);hide('ready',!after);
+  if(!after)tick();
+ }
+ el('status').textContent='One gift per card · Collect by 31 December 2026';
+ update();setInterval(update,1000);
+ if(Date.now()<deadline)request('status');
 }
 window.addEventListener('hashchange',()=>location.reload());
-init().catch(()=>{el('status').textContent='Please open your card in your phone’s web browser.'});
+init().catch(()=>{el('status').textContent='Please reopen your card in your web browser.'});

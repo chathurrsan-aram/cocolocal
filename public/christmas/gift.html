@@ -6,11 +6,12 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#101f40">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>A little Christmas gift | Coco Local Benfleet</title>
 <link rel="stylesheet" href="christmas.css">
-<script src="gift.js" defer></script>
+<script src="gift.js?v=26b" defer></script>
+<link rel="stylesheet" href="unwrap.css">
 </head>
 <body>
 <main>
@@ -47,7 +48,27 @@
 <p>Keep your card safe and scan it again on Christmas Day to open your present.</p>
 
 </div>
-<div id="ready" hidden><h2>Merry<br><em>Christmas!</em></h2><p>We’re putting the finishing touches on your gift. Keep your card safe and scan it again a little later.</p></div>
+<div id="ready" hidden><h2>Merry<br><em>Christmas!</em></h2><p id="intro">Your Christmas present is waiting.</p></div>
+<div id="entry" hidden>
+<button class="primary" id="begin">Add my name →</button>
+<small id="hint"></small>
+</div>
+<dialog id="details" aria-labelledby="title">
+<form id="save">
+<h2 id="title">Who’s it <em>for?</em></h2>
+<label>First name<input id="first" autofocus autocomplete="given-name" maxlength="40" required></label>
+<label>Email (optional)<input id="email" type="email" maxlength="150" autocomplete="email"></label>
+<small>Coco Local will save your name and any email you provide for this Christmas gift only.</small>
+<div id="error" role="alert"></div>
+<button id="submit" class="primary">Save my name</button>
+<button id="later" class="link" type="button">Maybe later</button>
+</form></dialog>
+<div id="result" hidden tabindex="-1">
+<h2>Merry Christmas<em id="greeting"></em>!</h2>
+<div class="ticket"><b>YOUR COCO LOCAL GIFT</b><strong id="gift"></strong><span id="number"></span></div>
+<p>Show this screen and your original card at the till by 31 December 2026.</p>
+<button class="link" id="replay">Watch again</button></div>
+<div id="theatre" aria-hidden="true" hidden><div id="halo"></div><div id="dust"></div></div>
 <div id="expired" hidden><h2>Thank you,<br><em>Benfleet!</em></h2><p>Our Christmas gift offer ended on 31 December 2026. Happy New Year from everyone at Coco Local.</p></div>
 <div id="invalid" hidden><h2>Let’s try <em>again</em></h2><p>Open your camera app and scan the QR code on your Coco Local card.</p></div>
 <div id="note" style="margin-top:30px">With love from the Coco Local team <i>♡</i></div>

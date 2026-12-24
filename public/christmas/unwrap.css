@@ -1,0 +1,19 @@
+[hidden]{display:none!important}
+#details{width:min(92vw,420px);border:1px solid #dbc693;border-radius:24px;padding:30px 24px 16px;background:var(--cream);color:var(--ink);box-shadow:0 30px 100px #05163180}
+#details::backdrop{background:#071a3bc9;backdrop-filter:blur(5px)}
+#details h2{font-size:40px;margin-bottom:20px}
+#details button{display:block;margin:9px auto}
+#error{font-size:14px;color:var(--red)}
+#theatre{position:fixed;inset:0;display:grid;place-items:center;z-index:50;overflow:hidden;background:radial-gradient(ellipse at 50% 50%,#2d477e,#101e42 60%,#06112a);animation:curtain 2.65s both}
+#theatre .parcel{position:relative;inset:auto;margin:0;width:min(64vw,42vh,340px);animation:anticipate 2.55s both;z-index:2}
+#theatre #top{transform-origin:50% 44%;animation:untie 1.25s .82s cubic-bezier(.18,.7,.24,1) both}
+#halo{position:absolute;width:125vmax;aspect-ratio:1;background:radial-gradient(closest-side,#fff6cb 0%,#ffd87888 14%,transparent 55%),repeating-conic-gradient(from 0deg,#ffc36535 0deg,transparent 8deg 18deg);mask-image:radial-gradient(closest-side,black,transparent);animation:dawn 1.65s .78s both}
+#dust{position:absolute;inset:0;z-index:3;pointer-events:none}
+#dust i{position:absolute;left:50%;top:49%;color:#ffdb87;text-shadow:0 0 12px #fda;line-height:1;font-style:normal}
+@keyframes curtain{0%,100%{opacity:0}10%,80%{opacity:1}}
+@keyframes dawn{0%{transform:scale(.05);opacity:0}24%{opacity:1}100%{transform:rotate(32deg) scale(1.45);opacity:0}}
+@keyframes anticipate{0%{transform:translateY(25%) scale(.6)}17%{transform:rotate(-6deg) scale(1.04)}24%{transform:rotate(5deg)}32%{transform:translateY(4%) scale(1.05,.91)}42%{transform:translateY(-6%) scale(.98,1.07)}60%{transform:translateY(8%);opacity:1}85%,100%{transform:translateY(55%) scale(.86);opacity:0}}
+@keyframes untie{0%{transform:none}55%{transform:translate(30px,-106px) rotate(15deg);opacity:1}100%{transform:translate(115px,-210px) rotate(46deg);opacity:0}}
+#result{outline:none;overflow-wrap:anywhere}
+#result .ticket{background:linear-gradient(125deg,#fffcf6 40%,#ffedbc 48%,#fffdf7 56%);background-size:320% 100%;animation:rise .62s both,gleam 1.55s .22s both}
+@keyframes gleam{from{background-position:100% 0}to{background-position:0 0}}
