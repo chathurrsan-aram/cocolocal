@@ -2,7 +2,7 @@ import { readFile, access } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 // Validate the actual production output, including links produced from shared data.
-const routes = ['/', '/products', '/about', '/contact', '/delivery', '/property-guide', '/wheel', '/wheel/terms', '/wheel/privacy'];
+const routes = ['/', '/products', '/about', '/contact', '/delivery', '/property-guide', '/wheel', '/wheel/terms', '/wheel/privacy', '/click-and-collect'];
 const pages = new Map(await Promise.all(routes.map(async route => [route,
   await readFile(`.next/server/app/${route === '/' ? 'index' : route.slice(1)}.html`, 'utf8')
 ])));

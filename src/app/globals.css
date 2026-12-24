@@ -145,6 +145,10 @@ button:disabled { cursor:wait }
 .page-intro p:not(.eyebrow):not(.intro) { margin-top:18px; max-width:62ch }
 .page-intro h1 { max-width:16ch }
 .delivery-intro { min-height:60vh }
+.page-prose ul { margin-top:18px; padding-left:1.25em; list-style:disc; max-width:62ch }
+.page-prose li + li { margin-top:6px }
+.page-prose h2 { margin-top:36px; font-size:clamp(1.4rem,4vw,1.8rem) }
+.page-prose p a:not(.button) { text-decoration:underline }
 .category-nav { display:flex; flex-wrap:wrap; gap:8px; padding-bottom:40px }
 .category-nav a { padding:9px 16px; background:var(--card); border:1px solid var(--line); border-radius:999px; font-size:.88rem; font-weight:600; color:var(--ink-2); transition:background-color .2s,color .2s,border-color .2s }
 .category-nav a:hover { background:var(--ink); border-color:var(--ink); color:#fff }

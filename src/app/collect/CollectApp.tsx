@@ -496,6 +496,7 @@ export default function CollectApp() {
                   </label>
                 </fieldset>
                 <button type="submit" className="cc-btn cc-btn-primary cc-btn-block">Review your order <ArrowRight size={18} aria-hidden="true" /></button>
+                <p className="cc-fineprint">We use your details only for this order. <Link href="/collect/privacy">How we look after them</Link></p>
               </form>
             </section>
           )}
