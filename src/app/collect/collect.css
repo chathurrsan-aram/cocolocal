@@ -337,3 +337,33 @@ body:has(.cc-demo) .cc-finder { top:96px }
 @media (prefers-reduced-motion:reduce) {
   .cc-app *, .cc-app *::before, .cc-app *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important }
 }
+
+/* ---------- pack photos (24 Dec 2026) ---------- */
+.cc-pic { display:block; flex:none; overflow:hidden; background:#fff; border-radius:14px }
+.cc-pic img { display:block; width:100%; height:100%; object-fit:contain }
+.cc-pic-md { width:100%; aspect-ratio:1; margin-bottom:10px; border-radius:12px }
+.cc-pic-sm { width:56px; height:56px; border-radius:12px; border:1px solid var(--line) }
+.cc-pic-xs { width:36px; height:36px; border-radius:9px; border:1px solid var(--line) }
+.cc-pic-lg { width:min(240px,62vw); aspect-ratio:1; border-radius:20px }
+.cc-tile.has-pic .cc-tile-main { justify-items:stretch; padding:10px 12px 6px }
+.cc-tile-main .cc-pic { margin-bottom:8px }
+.cc-sheet-hero.has-pic { background:#fff }
+.cc-summary li { align-items:center }
+.cc-summary li .cc-pic { margin-right:2px }
+.cc-section-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px }
+.cc-see-all { display:inline-flex; align-items:center; gap:2px; padding:6px 4px; border:0; background:none; color:var(--accent); font-weight:700; font-size:.92rem; white-space:nowrap }
+.cc-see-all:hover { text-decoration:underline; text-underline-offset:3px }
+.cc-more { display:flex; justify-content:center; margin-top:16px }
+.cc-banner-soon strong { white-space:nowrap }
+.cc-hero-next a { color:inherit; text-decoration:underline }
+
+/* ---------- totals and payment ---------- */
+.cc-totals { display:grid; gap:6px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line) }
+.cc-totals-row { display:flex; justify-content:space-between; gap:12px; color:var(--ink-2); font-variant-numeric:tabular-nums }
+.cc-totals-grand { margin-top:2px; color:var(--ink); font-size:1.08rem }
+.cc-totals-grand strong { font-size:1.2rem }
+.cc-pay-fee { margin:8px 2px 0; font-size:.88rem; color:var(--muted) }
+.cc-fineprint-pay { margin-top:8px; text-align:center }
+.cc-pay-now { display:grid; gap:10px }
+.cc-pay-now .cc-alert { margin:0 }
+.cc-status-icon .cc-spin, .cc-status-icon svg.lucide-loader-circle { animation:cc-spin 1s linear infinite }

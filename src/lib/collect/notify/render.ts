@@ -43,6 +43,12 @@ export const slotShort = (order: Pick<Order, 'slot'>) => {
 };
 
 const firstName = (order: Order) => order.customer.name.split(' ')[0];
+const byCard = (order: Order) => order.payment === 'card';
+/** The collection fee as charged now (nothing once nothing is left to hand over). */
+const feeOf = (order: Order) => ((order.itemsPence ?? order.totalPence) > 0 ? order.feePence ?? 0 : 0);
+const payLine = (order: Order) => byCard(order)
+  ? (order.card?.status === 'captured' ? `Paid by card: ${formatPence(order.card.capturedPence)}` : 'Paid by card: we only take the money when you collect, for what you take home')
+  : 'Pay in the shop when you collect, by card or cash';
 const lineActive = (l: OrderLine) => l.state !== 'unavailable' && l.state !== 'removed';
 const hasAge = (order: Order) => order.lines.some(l => l.ageRestriction && lineActive(l));
 
@@ -67,9 +73,11 @@ function copyFor(kind: EmailKind, order: Order, ctx: RenderContext): Copy {
   switch (kind) {
     case 'received': return {
       subject: `${demo}We've got your order ${order.code}`, tone: 'accent', eyebrow: 'Order received',
-      preheader: `Order ${order.code} for ${when}. We'll confirm it shortly. You pay in store.`,
+      preheader: `Order ${order.code} for ${when}. We'll confirm it shortly.${byCard(order) ? ' Paid by card.' : ' You pay in the shop.'}`,
       title: `Thanks, ${name}! Your order is in.`,
-      intro: `We'll check everything is on the shelf and confirm shortly. You pay in store when you collect, by card or cash.`,
+      intro: byCard(order)
+        ? `We'll check everything is on the shelf and confirm shortly. Your card is held for ${formatPence(order.totalPence)} and only charged when you collect, for what you take home.`
+        : `We'll check everything is on the shelf and confirm shortly. You pay in the shop when you collect, by card or cash.`,
     };
     case 'accepted': return {
       subject: `${demo}Order ${order.code} is confirmed for ${slotShort(order)}`, tone: 'good', eyebrow: 'Confirmed by the shop',
@@ -79,27 +87,31 @@ function copyFor(kind: EmailKind, order: Order, ctx: RenderContext): Copy {
     };
     case 'ready': return {
       subject: `${demo}Order ${order.code} is ready to collect`, tone: 'gold', eyebrow: 'Ready at the counter',
-      preheader: `Come to ${ctx.shop.address.split(',')[0]}, give code ${order.code} and pay at the till.`,
+      preheader: byCard(order)
+        ? `Come to ${ctx.shop.address.split(',')[0]} and give code ${order.code}. You've paid by card.`
+        : `Come to ${ctx.shop.address.split(',')[0]}, give code ${order.code} and pay at the till.`,
       title: `It's packed and waiting, ${name}.`,
-      intro: `Come to the counter, give your order code and pay at the till. We hold orders until closing on your collection day.`,
+      intro: byCard(order)
+        ? `Come to the counter and give your order code. You've paid by card, so there's nothing to pay at the till. We hold orders until closing on your collection day.`
+        : `Come to the counter, give your order code and pay at the till. We hold orders until closing on your collection day.`,
     };
     case 'rejected': return {
       subject: `${demo}Sorry, we can't do order ${order.code}`, tone: 'bad', eyebrow: 'Order not accepted',
       preheader: order.rejectReason ? `From the shop: ${order.rejectReason}` : `Please call us on ${ctx.shop.phone}.`,
       title: `Sorry, ${name}. We can't do this one.`,
       intro: order.rejectReason
-        ? `A note from the shop: <em>“${escapeHtml(order.rejectReason)}”</em> Nothing has been charged.`
-        : `Nothing has been charged. Give us a call on ${escapeHtml(ctx.shop.phone)} and we'll help.`,
+        ? `A note from the shop: <em>“${escapeHtml(order.rejectReason)}”</em> Nothing has been charged${byCard(order) ? ', and the hold on your card is released' : ''}.`
+        : `Nothing has been charged${byCard(order) ? ', and the hold on your card is released' : ''}. Give us a call on ${escapeHtml(ctx.shop.phone)} and we'll help.`,
     };
     case 'cancelled': return {
       subject: `${demo}Order ${order.code} is cancelled`, tone: 'bad', eyebrow: 'Cancelled',
       preheader: `Your order for ${when} is cancelled. Nothing was charged.`,
       title: `Your order is cancelled.`,
-      intro: `No problem, ${name}. Nothing was charged and the shop won't pack it.`,
+      intro: `No problem, ${name}. Nothing was charged${byCard(order) ? ' (any hold on your card is released, which your bank can take a few days to show)' : ''} and the shop won't pack it.`,
     };
     case 'shop-new': return {
       subject: `${demo}New order ${order.code}: ${order.customer.name}, ${slotShort(order)}`, tone: 'accent', eyebrow: 'New click & collect order',
-      preheader: `${order.itemCount} items, ${formatPence(order.totalPence)}, collect ${when}. Accept it on the staff screen.`,
+      preheader: `${order.itemCount} items, ${formatPence(order.totalPence)} ${byCard(order) ? 'paid by card' : 'to pay in the shop'}, collect ${when}. Accept it on the staff screen.`,
       title: `New order from ${escapeHtml(order.customer.name)}`,
       intro: `Open the staff screen to accept it, then pack it for <strong style="color:${C.ink}">${escapeHtml(when)}</strong>.`,
     };
@@ -151,10 +163,13 @@ ${tags ? `<div style="margin-top:4px">${tags}</div>` : ''}
 </tr>`;
   }).join('');
   const changed = order.totalPence !== order.originalTotalPence;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}
+  const fee = feeOf(order);
+  const feeRow = fee ? `<tr><td colspan="2" style="padding:12px 0 0;font:500 14px ${BODY};color:${C.ink2}">Collection fee</td>
+<td align="right" style="padding:12px 0 0;font:600 14px ${BODY};color:${C.ink2};white-space:nowrap">${formatPence(fee)}</td></tr>` : '';
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}${feeRow}
 <tr><td colspan="2" style="padding:16px 0 2px;font:700 16px ${BODY};color:${C.ink}">${order.test ? 'Sample total' : 'Total'}${changed ? ` <span style="font:500 13px ${BODY};color:${C.muted}">(was ${formatPence(order.originalTotalPence)})</span>` : ''}</td>
 <td align="right" style="padding:16px 0 2px;font:800 22px ${DISPLAY};color:${C.ink};white-space:nowrap">${formatPence(order.totalPence)}</td></tr>
-<tr><td colspan="3" style="padding:2px 0 0;font:500 13px/1.5 ${BODY};color:${C.ink2}">Pay in store when you collect, by card or cash. If the till price is lower, you pay the lower price.</td></tr>
+<tr><td colspan="3" style="padding:2px 0 0;font:500 13px/1.5 ${BODY};color:${C.ink2}">${payLine(order)}.${byCard(order) ? '' : ' If the till price is lower, you pay the lower price.'}</td></tr>
 </table>`;
 }
 
@@ -260,7 +275,7 @@ ${isShop ? '' : `<tr><td style="padding:22px 28px 6px" class="px">
 <tr><td style="padding:16px 18px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="stack"><tr>
 <td valign="top" style="padding:0 10px 10px 0;font:500 14px/1.55 ${BODY};color:${C.ink2}"><strong style="color:${C.ink};font-size:15px">Where</strong><br>${escapeHtml(ctx.shop.address)}<br><a href="${escapeHtml(ctx.shop.directions)}" style="color:${C.accent};font-weight:700;text-decoration:none">Get directions &rarr;</a></td>
-<td valign="top" style="padding:0 0 10px;font:500 14px/1.55 ${BODY};color:${C.ink2}"><strong style="color:${C.ink};font-size:15px">Bring</strong><br>Your order code ${age ? 'and photo ID' : ''}<br>Card or cash to pay at the till</td>
+<td valign="top" style="padding:0 0 10px;font:500 14px/1.55 ${BODY};color:${C.ink2}"><strong style="color:${C.ink};font-size:15px">Bring</strong><br>Your order code ${age ? 'and photo ID' : ''}<br>${byCard(order) ? 'Nothing else: you\'ve paid by card' : 'Card or cash to pay at the till'}</td>
 </tr></table>
 <div style="font:500 13px/1.5 ${BODY};color:${C.muted}">Free parking beside the shop. Questions? Call <a href="${escapeHtml(ctx.shop.telephone)}" style="color:${C.accent};font-weight:700;text-decoration:none">${escapeHtml(ctx.shop.phone)}</a>.</div>
 </td></tr></table>
@@ -289,7 +304,8 @@ ${order.test ? '<strong style="color:' + C.bad + '">This is a demo order:</stron
     `Where: ${ctx.shop.address}`,
     '',
     ...order.lines.map(l => `${l.qty} x ${l.name} (${l.packSize})  ${formatPence(l.linePence)}${lineActive(l) ? '' : ' - not charged'}`),
-    `${order.test ? 'Sample total' : 'Total'}: ${formatPence(order.totalPence)} - pay in store`,
+    feeOf(order) ? `Collection fee: ${formatPence(feeOf(order))}` : '',
+    `${order.test ? 'Sample total' : 'Total'}: ${formatPence(order.totalPence)} - ${byCard(order) ? 'paid by card, taken when you collect' : 'pay in store'}`,
     age ? 'Bring photo ID for 18+ items (Challenge 25).' : '',
     '',
     `${cta}: ${link}`,
@@ -314,7 +330,8 @@ export function renderWhatsApp(order: Order, kind: WhatsAppKind, ctx: RenderCont
       `🕒 Collect *${slotShort(order)}*`,
       '',
       ...items,
-      `*Total ${formatPence(order.totalPence)}* · pay in store`,
+      feeOf(order) ? `Collection fee ${formatPence(feeOf(order))}` : '',
+      `*Total ${formatPence(order.totalPence)}* · ${byCard(order) ? 'paid by card (held, taken at collection)' : 'pay in store'}`,
       hasAge(order) ? '🔞 18+ items: check ID (Challenge 25)' : '',
       order.customer.note ? `📝 “${order.customer.note}”` : '',
       '',
@@ -325,7 +342,7 @@ export function renderWhatsApp(order: Order, kind: WhatsAppKind, ctx: RenderCont
     case 'accepted':
       return `✅ *Coco Local*: your order *${order.code}* is confirmed for *${slotShort(order)}*. We'll message you when it's packed.\n\nTrack it: ${orderLink(order, ctx.origin)}${demo}`;
     case 'ready':
-      return `🛍️ *Coco Local*: order *${order.code}* is ready to collect at ${ctx.shop.address.split(',')[0]}. Give your code at the counter and pay at the till.${hasAge(order) ? ' Bring photo ID for the 18+ items.' : ''}\n\nTrack it: ${orderLink(order, ctx.origin)}${demo}`;
+      return `🛍️ *Coco Local*: order *${order.code}* is ready to collect at ${ctx.shop.address.split(',')[0]}. Give your code at the counter${byCard(order) ? ' (you\'ve paid by card)' : ' and pay at the till'}.${hasAge(order) ? ' Bring photo ID for the 18+ items.' : ''}\n\nTrack it: ${orderLink(order, ctx.origin)}${demo}`;
     case 'rejected':
       return `*Coco Local*: sorry ${firstName(order)}, we can't do order *${order.code}*.${order.rejectReason ? ` “${order.rejectReason}”` : ''} Nothing has been charged. Questions? Call ${ctx.shop.phone}.${demo}`;
     case 'test':
