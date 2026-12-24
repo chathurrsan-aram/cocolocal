@@ -17,3 +17,18 @@
 #result{outline:none;overflow-wrap:anywhere}
 #result .ticket{background:linear-gradient(125deg,#fffcf6 40%,#ffedbc 48%,#fffdf7 56%);background-size:320% 100%;animation:rise .62s both,gleam 1.55s .22s both}
 @keyframes gleam{from{background-position:100% 0}to{background-position:0 0}}
+#cup{display:block;margin:12px auto 0;object-fit:contain;filter:drop-shadow(0 5px 4px #7f482421)}
+#cup:not([hidden])+strong{margin-top:9px}
+#result:has(#cup:not([hidden])),#result:has(#cup:not([hidden])) .ticket{animation:none}
+#result:has(#cup:not([hidden])) .ticket{margin:18px auto 12px;padding:16px 10px}
+#theatre.pour{animation-duration:3.27s}
+#theatre.pour #top{animation-name:flyaway}
+@keyframes flyaway{from{transform:none}65%,100%{transform:translate(148px,-191px) rotate(58deg);opacity:0}}
+#flying{position:fixed;z-index:51;inset:0;margin:auto;width:min(43vw,29vh,235px);height:auto;filter:drop-shadow(0 12px 14px #160b0630);pointer-events:none;animation:pour 1.46s 1.1s backwards}
+@keyframes pour{
+ 0%{opacity:0;transform:translateY(5%) scale(.12) rotate(-12deg)}
+ 14%{opacity:1}
+ 43%{transform:translateY(-33%) scale(.94) rotate(5deg)}
+ 72%{transform:translateY(2%) scale(1.02) rotate(-2deg)}
+ 100%{transform:none}
+}

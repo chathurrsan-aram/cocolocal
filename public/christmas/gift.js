@@ -64,7 +64,15 @@ async function init(){
   finished=true;
   modal.close();
   const stage=el('theatre');
+  const cup=el('cup'),coffee=/\b(coffee|latte|cappuccino|americano|flat white|espresso)\b/i.test(el('gift').textContent);
+  cup.hidden=!coffee;
+  let flying;
   if(!reduced.matches){
+   if(coffee && cup.naturalWidth){
+    flying=cup.cloneNode();flying.id='flying';document.body.append(flying);
+    stage.classList.add('pour');
+    cup.style.visibility='hidden';
+   }
    stage.append(parcel);hide('theatre',false);
    for(let i=0;i<78;i++){
     const star=document.createElement('i'),angle=i*2.39996,r=(.18+Math.random()*.52)*Math.min(innerWidth*1.25,innerHeight);
@@ -73,13 +81,19 @@ async function init(){
     star.style.fontSize=(11+Math.random()*22)+'px';el('dust').append(star);
     star.animate([{opacity:0,transform:'scale(.1)'},{opacity:1,offset:.16},{opacity:.95,offset:.52,transform:'translate('+x*.8+'px,'+(y*.8-40)+'px) rotate(90deg)'},{opacity:0,transform:'translate('+x+'px,'+(y+80)+'px) rotate(195deg) scale(.35)'}],{duration:1000+Math.random()*680,delay:865+Math.random()*130,fill:'both',easing:'cubic-bezier(.12,.53,.48,1)'});
    }
-   await new Promise(r=>setTimeout(r,2050));
+   await new Promise(r=>setTimeout(r,flying?2620:2050));
   }
   ['entry','waiting','ready'].forEach(id=>hide(id));
   el('greeting').textContent=personal?', '+personal:'';
   home.append(parcel);home.classList.add('unwrapped');
   hide('result',false);el('result').focus({preventScroll:true});el('result').scrollIntoView({block:'nearest'});
-  if(!stage.hidden)await new Promise(r=>setTimeout(r,600));
+  if(flying){
+   const from=flying.getBoundingClientRect(),to=cup.getBoundingClientRect();
+   const dx=to.x+to.width/2-from.x-from.width/2,dy=to.y+to.height/2-from.y-from.height/2;
+   const glide=flying.animate([{transform:'none'},{transform:'translate('+dx+'px,'+dy+'px) scale('+to.width/from.width+')'}],{duration:705,easing:'cubic-bezier(.45,0,.2,1)',fill:'forwards'});
+   await glide.finished.catch(()=>{});
+   cup.style.visibility='';flying.remove();stage.classList.remove('pour');
+  }else if(!stage.hidden)await new Promise(r=>setTimeout(r,600));
   hide('theatre');el('dust').replaceChildren();
  }
  async function request(action){
