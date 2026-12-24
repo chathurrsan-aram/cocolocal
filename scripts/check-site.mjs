@@ -1,4 +1,4 @@
-import { readFile, access } from 'node:fs/promises';
+import { readFile, readdir, access } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 // Validate the actual production output, including links produced from shared data.
@@ -107,4 +107,9 @@ for (const api of ['items', 'approve', 'undo', 'photo/[id]']) {
 }
 const pcAuth = await rf('src/lib/price-checker/auth.ts', 'utf8');
 assert(pcAuth.includes("if (isProduction(env)) return null;"), 'Price checker must stay shut on the live site without its password');
-console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs, private-guide, click & collect and price checker safeguards.`);
+// The site stores its own fonts (src/app/fonts.ts). next/font/google downloads fonts during the build, and a bad
+// answer from Google then fails the deploy, including one that switches click & collect off.
+for (const file of await readdir('src', { recursive: true })) {
+  if (/\.[jt]sx?$/.test(file)) assert(!(await readFile(`src/${file}`, 'utf8')).includes('next/font/google'), `src/${file}: use next/font/local with font files in src/fonts, not next/font/google`);
+}
+console.log(`Site checks passed: ${pages.size} routes, ${checkedLinks} internal links, image files, canonical URLs, private-guide, click & collect, price checker and font safeguards.`);
