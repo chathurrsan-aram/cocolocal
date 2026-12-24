@@ -10,7 +10,8 @@
 <link rel="icon" href="data:,">
 <title>A little Christmas gift | Coco Local Benfleet</title>
 <link rel="stylesheet" href="christmas.css">
-<script src="gift.js?v=26c" defer></script>
+<script src="qrcode.js" defer></script>
+<script src="gift.js?v=26d" defer></script>
 <link rel="stylesheet" href="unwrap.css?v=2">
 </head>
 <body>
@@ -66,7 +67,8 @@
 <div id="result" hidden tabindex="-1">
 <h2>Merry Christmas<em id="greeting"></em>!</h2>
 <div class="ticket"><b>YOUR COCO LOCAL GIFT</b><img hidden id="cup" src="coffee.webp" alt="" width="88" height="100"><strong id="gift"></strong><span id="number"></span></div>
-<p>Show this screen and your original card at the till by 31 December 2026.</p>
+<div id="pass" hidden><canvas id="qr" style="width:190px;max-width:100%" aria-label="Collection QR code"></canvas><div id="passcode" style="font:16px monospace"></div></div>
+<p id="instructions">Show this screen and your original card at the till by 31 December 2026.</p>
 <button class="link" id="replay">Watch again</button></div>
 <div id="theatre" aria-hidden="true" hidden><div id="halo"></div><div id="dust"></div></div>
 <div id="expired" hidden><h2>Thank you,<br><em>Benfleet!</em></h2><p>Our Christmas gift offer ended on 31 December 2026. Happy New Year from everyone at Coco Local.</p></div>

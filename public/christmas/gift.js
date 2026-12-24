@@ -113,6 +113,20 @@ async function init(){
    if(action==='save'){personal=name;modal.close();el('save').reset()}
    if(d.state==='opened'){
     el('gift').textContent=d.gift;el('number').textContent='Card '+d.card;
+    if(d.collected)el('instructions').textContent='Gift collected · Thank you for visiting Coco Local!';
+    else if(d.voucher){
+     hide('pass',false);
+     el('passcode').textContent=d.voucher;
+     el('instructions').textContent='Show this QR code at the till by 31 December 2026. Keep it private.';
+     if(window.qrcode){
+      const qr=qrcode(0,'M');qr.addData('COCO26:'+d.voucher);qr.make();
+      const n=qr.getModuleCount(),canvas=el('qr'),ctx=canvas.getContext('2d');
+      canvas.width=canvas.height=(n+8)*10;
+      ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle='#101f40';
+      for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(qr.isDark(i,j))ctx.fillRect((j+4)*10,(i+4)*10,10,10);
+     }
+    }
     await reveal();return;
    }
    registered=d.registered;

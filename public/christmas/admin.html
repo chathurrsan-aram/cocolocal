@@ -1,0 +1,19 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:">
+<title>Coco Local · Christmas till</title><link rel="stylesheet" href="admin.css"><script src="jsQR.js" defer></script><script src="admin.js" defer></script></head><body>
+<header><nav><img src="basket.png" alt="Coco Local"><span>BENFLEET &nbsp; / &nbsp; STAFF</span><button id="out" hidden>Sign out</button></nav></header>
+<main><form id="login"><div class="kicker">✦ &nbsp; CHRISTMAS 2026</div><h1>Staff sign in</h1><p>Check gifts and record collections at the till.</p><label for="key">Staff key</label><input id="key" type="password" required autocomplete="current-password" placeholder="Enter staff key"><button class="primary">Open dashboard →</button><p role="alert" id="err"></p></form>
+<div id="app" hidden>
+<div class="row hero"><div><div class="kicker">✦ &nbsp; CHRISTMAS 2026</div><h1>Gift dashboard</h1></div>
+<button id="scan" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M2 12H22"/></svg> Scan a voucher</button></div>
+<div class="row"><span id="sync" role="status"></span><button id="refresh">Refresh ↻</button></div>
+<section id="stats"></section><aside id="notice"></aside>
+<div class="row"><h2>Gift progress</h2><button id="sound">Test sound ♪</button></div><div id="mix"></div>
+<div class="row register"><h2>Card register</h2><input id="search" type="search" placeholder="Search name, card or gift" aria-label="Search register"></div>
+<div class="row" id="filters"></div><div id="records"></div><p id="count"></p>
+</div></main>
+<dialog id="scanner"><div class="row"><b>COCO LOCAL &nbsp; / &nbsp; TILL</b><button id="close">Close ×</button></div>
+<h2 id="heading">Scan a voucher</h2><div id="camera" hidden><video id="video" autoplay muted playsinline></video></div>
+<div role="status" id="message"></div>
+<form id="manual"><label for="code">Or enter the code below the QR</label><div class="row"><input id="code" required maxlength="24" placeholder="V…" autocomplete="off" autocapitalize="characters"><button>Check</button></div></form>
+<button id="collect" class="primary" hidden>Confirm collection</button><button id="next" hidden>Scan another</button></dialog></body></html>
