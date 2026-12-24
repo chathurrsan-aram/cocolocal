@@ -1,0 +1,5 @@
+/* Stand-ins for the site fonts (fonts.ts), shown for a moment while those load: Arial, resized to
+   take up the same room so the page doesn't jump when the real font swaps in. The sizes are the
+   ones next/font/google worked out for these fonts before the site stored its own copies. */
+@font-face { font-family: "Bricolage Grotesque Fallback"; src: local("Arial"); ascent-override: 88.21%; descent-override: 25.61%; line-gap-override: 0.00%; size-adjust: 105.43% }
+@font-face { font-family: "Figtree Fallback"; src: local("Arial"); ascent-override: 94.32%; descent-override: 24.82%; line-gap-override: 0.00%; size-adjust: 100.72% }
