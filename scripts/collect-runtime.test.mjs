@@ -102,6 +102,12 @@ test('the collection fee is 30p unless COLLECT_FEE_PENCE sets a sensible number'
   assert.equal(feeLabel(120), '£1.20');
 });
 
+test('baskets with vapes can be paid by card unless COLLECT_VAPES_BY_CARD is 0', () => {
+  assert.equal(collectRuntime({ COLLECT_MODE: 'preview' }).ctx.payments.vapesByCard, true);
+  assert.equal(collectRuntime({ COLLECT_MODE: 'preview', COLLECT_VAPES_BY_CARD: ' 0 ' }).ctx.payments.vapesByCard, false);
+  assert.equal(collectRuntime({ COLLECT_MODE: 'preview', COLLECT_VAPES_BY_CARD: '1' }).ctx.payments.vapesByCard, true);
+});
+
 test('providers, alert numbers and links come from the environment', () => {
   const rt = collectRuntime({
     ...PREVIEW, RESEND_API_KEY: 're_x', WHATSAPP_TOKEN: 'EAA', WHATSAPP_PHONE_NUMBER_ID: '123',

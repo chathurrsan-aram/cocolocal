@@ -35,11 +35,11 @@ export const pickup = {
   /** Added to every order once, card or in the shop (owner, 24 Dec 2026: about 30p). COLLECT_FEE_PENCE overrides it. */
   collectionFeePence: 30,
   /**
-   * Card payment for baskets with vapes. Off until Stripe approves vape sales (e-cigarettes are
-   * on Stripe's restricted list); until then those baskets are paid in the shop.
-   * COLLECT_VAPES_BY_CARD=1 turns it on without a code change.
+   * Card payment for baskets with vapes (owner, 24 Dec 2026), with the same 18+ confirmation and
+   * Challenge 25 at collection as alcohol. E-cigarettes are on Stripe's restricted list: if Stripe
+   * objects, COLLECT_VAPES_BY_CARD=0 makes those baskets pay in the shop without a code change.
    */
-  vapesByCard: false,
+  vapesByCard: true,
 };
 
 export type PickupConfig = typeof pickup;

@@ -91,7 +91,7 @@ export type PaymentSettings = {
   /** Card payments are set up (a Stripe key is present for this deployment). */
   card: boolean;
   cardMode: 'test' | 'live';
-  /** Baskets with vapes may be paid by card (off until Stripe has approved vape sales). */
+  /** Baskets with vapes may be paid by card (on unless COLLECT_VAPES_BY_CARD=0). */
   vapesByCard: boolean;
   feePence: number;
 };
