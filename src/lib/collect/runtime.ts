@@ -33,7 +33,7 @@ import { shop } from '../shop.ts';
 import { hmac } from './auth.ts';
 import { liveGate } from './catalogue.ts';
 import { collectMode, isProduction, type CollectMode } from './mode.ts';
-import { publicFrom } from './public.ts';
+import { collectionFee, publicFrom } from './public.ts';
 import { emailConfigFromEnv, whatsappConfigFromEnv, type EmailConfig, type WhatsAppConfig } from './notify/send.ts';
 import type { NotifyDeps } from './notify/index.ts';
 import type { CardGateway, CollectContext, Order, PaymentSettings } from './service.ts';
@@ -109,8 +109,7 @@ export function collectRuntime(env: Env = process.env): CollectRuntime | null {
   // preview link can be tried today.
   const config = { ...pickup, specialHours: launchCalendar.specialHours, ...(mode === 'live' ? { firstDay: launchCalendar.firstDay } : {}) };
   const stripe = stripeConfigFromEnv(env, { production, liveOrders: mode === 'live' });
-  const feeRaw = env.COLLECT_FEE_PENCE?.trim();
-  const feePence = feeRaw && /^\d{1,3}$/.test(feeRaw) ? Number(feeRaw) : config.collectionFeePence;
+  const feePence = collectionFee(env);
   const payments: PaymentSettings = {
     card: Boolean(stripe), cardMode: stripe?.mode ?? 'test',
     vapesByCard: env.COLLECT_VAPES_BY_CARD?.trim() === '1' || config.vapesByCard,

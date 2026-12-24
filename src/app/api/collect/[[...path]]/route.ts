@@ -419,7 +419,7 @@ async function handleGet(req: NextRequest, rt: CollectRuntime, path: string[]) {
       const board = orders.filter(sentToShop);
       return json({
         ok: true, rev, now: ctx.now().toISOString(), paused: settings.paused, setup: setupStatus(rt),
-        orders: board.map(o => staffView(o, ctx.hours, ctx.config.specialHours)),
+        orders: board.map(o => staffView(o, ctx.hours, ctx.config.specialHours, ctx.catalogue)),
         awaitingPayment: orders.filter(o => o.status === 'awaiting_payment').length,
         keyCheck: keyCheck && rt.stripe && keyCheck.mode === rt.stripe.mode ? keyCheck : null,
       });
@@ -443,7 +443,7 @@ async function handleGet(req: NextRequest, rt: CollectRuntime, path: string[]) {
       };
       const shopText = renderWhatsApp(order, 'shop-new', render);
       return json({
-        ok: true, order: staffView(order, ctx.hours, ctx.config.specialHours),
+        ok: true, order: staffView(order, ctx.hours, ctx.config.specialHours, ctx.catalogue),
         whatsapp: { shop: { text: shopText, link: waLink(rt.shopWhatsApp, shopText) }, accepted: message('accepted'), ready: message('ready'), rejected: message('rejected') },
       });
     }
@@ -597,13 +597,13 @@ async function handlePost(req: NextRequest, rt: CollectRuntime, path: string[]) 
       const result = await staffAction(ctx, c, action);
       if (!result.ok) {
         return fail(result.error, result.error === 'not-found' ? 404 : 409, {
-          ...(result.order ? { order: staffView(result.order, ctx.hours, ctx.config.specialHours) } : {}),
+          ...(result.order ? { order: staffView(result.order, ctx.hours, ctx.config.specialHours, ctx.catalogue) } : {}),
           ...(result.message ? { message: result.message } : {}),
         });
       }
       const event = STATUS_EVENTS[result.changed];
       if (event) notifyLater(rt, req.nextUrl.origin, event, result.order);
-      return json({ ok: true, order: staffView(result.order, ctx.hours, ctx.config.specialHours) });
+      return json({ ok: true, order: staffView(result.order, ctx.hours, ctx.config.specialHours, ctx.catalogue) });
     }
 
     if (b === 'push') {
@@ -611,6 +611,13 @@ async function handlePost(req: NextRequest, rt: CollectRuntime, path: string[]) 
         const sub = cleanSubscription(body.subscription, body.label);
         if (!sub) return fail('bad-subscription', 400);
         if (!(await rateLimit(ctx, 'push-add', ip, 20, 600))) return fail('rate-limited', 429);
+        // The browser swapped this device's push address (admin-sw.js): keep its name, drop the old one.
+        const replaces = typeof body.replaces === 'string' && body.replaces !== sub.endpoint ? body.replaces : null;
+        if (replaces) {
+          const old = (await listPushSubscriptions(ctx)).find(s => s.endpoint === replaces);
+          if (old?.label) sub.label = old.label;
+          await removePushSubscriptions(ctx, [replaces]);
+        }
         return json({ ok: true, devices: (await savePushSubscription(ctx, sub)).length });
       }
       if (c === 'remove') return json({ ok: true, devices: (await removePushSubscriptions(ctx, [String(body.endpoint ?? '')])).length });

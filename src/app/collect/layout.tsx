@@ -3,8 +3,9 @@ import { notFound } from 'next/navigation';
 import { collectMode } from '@/lib/collect/mode';
 import './collect.css';
 
-// Click & collect only exists where COLLECT_MODE allows it (off on the live site by default),
-// and it is never indexed: the pages are unlisted and not linked from the main site.
+// Click & collect only exists where COLLECT_MODE allows it (off on the live site by default).
+// The website links here only once it opens to customers (see src/lib/collect/public.ts); these
+// pages stay out of search results, and /click-and-collect is the page for search engines.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {

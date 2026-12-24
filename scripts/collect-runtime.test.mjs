@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { collectMode, isProduction } from '../src/lib/collect/mode.ts';
 import { collectRuntime, setupStatus, notifyDeps, DEMO_STAFF_PIN } from '../src/lib/collect/runtime.ts';
 import { FallbackStore, isNetworkError } from '../src/lib/collect/network.ts';
-import { publicFrom, collectButton } from '../src/lib/collect/public.ts';
+import { publicFrom, collectButton, collectionFee, feeLabel } from '../src/lib/collect/public.ts';
 import { MemoryStore } from '../src/lib/wheel/memory-store.ts';
 
 const PROD = { VERCEL_ENV: 'production', NODE_ENV: 'production' };
@@ -90,6 +90,16 @@ test('the live shop lets in signed-in staff only until the public opening, then 
   assert.equal(collectButton(PROD), null, 'no website button while click & collect is off');
   assert.deepEqual(collectButton({ COLLECT_MODE: 'live' }, new Date('2026-12-27T08:59:00Z')), { opensAt: '2026-12-27T09:00:00.000Z', openNow: false });
   assert.equal(collectButton({ COLLECT_MODE: 'live' }, new Date('2026-12-27T09:00:00Z')).openNow, true);
+});
+
+test('the collection fee is 30p unless COLLECT_FEE_PENCE sets a sensible number', () => {
+  assert.equal(collectionFee({}), 30);
+  assert.equal(collectionFee({ COLLECT_FEE_PENCE: ' 45 ' }), 45);
+  assert.equal(collectionFee({ COLLECT_FEE_PENCE: '0' }), 0, 'no fee is allowed');
+  for (const bad of ['abc', '-5', '1000', '0.3', '']) assert.equal(collectionFee({ COLLECT_FEE_PENCE: bad }), 30, bad);
+  assert.equal(collectRuntime({ COLLECT_MODE: 'preview', COLLECT_FEE_PENCE: '45' }).ctx.payments.feePence, 45, 'orders use the same fee as the website');
+  assert.equal(feeLabel(30), '30p');
+  assert.equal(feeLabel(120), '£1.20');
 });
 
 test('providers, alert numbers and links come from the environment', () => {

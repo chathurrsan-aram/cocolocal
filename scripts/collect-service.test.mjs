@@ -283,6 +283,11 @@ test('views: the customer page never sees the token or full mobile; staff never 
   assert.equal('token' in sv, false);
   assert.equal(sv.customer.mobile, '+447700900123');
   assert.equal(sv.holdUntil, '2026-12-09T22:00:00.000Z');
+  // With the catalogue, each line carries its product picture for the pick list (when it has one).
+  const pictured = { ...ctx.catalogue, items: ctx.catalogue.items.map(i => (i.sku === order.lines[0].sku ? { ...i, image: '/collect/items/test.webp' } : i)) };
+  const withPics = staffView(order, openingHours, undefined, pictured);
+  assert.equal(withPics.lines[0].image, '/collect/items/test.webp');
+  assert.equal(order.lines[0].image, undefined, 'the saved order is left as it is');
 });
 
 test('notification results are logged on the order for staff', async () => {

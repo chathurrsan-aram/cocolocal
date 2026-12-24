@@ -786,10 +786,26 @@ export function customerView(order: Order, now: Date, hours: WeekHours, special?
 export type CustomerOrderView = ReturnType<typeof customerView>;
 
 /** Everything staff need, minus the customer's access token. */
-export function staffView(order: Order, hours: WeekHours, special?: Record<string, DayHours | null>) {
+const pictureMaps = new WeakMap<CollectCatalogue, Map<string, string>>();
+/** The product picture for each item code, so the pick list shows what to look for on the shelf. */
+function pictureOf(catalogue: CollectCatalogue | undefined, sku: string): string | undefined {
+  if (!catalogue) return undefined;
+  let map = pictureMaps.get(catalogue);
+  if (!map) {
+    map = new Map(catalogue.items.filter(i => i.image).map(i => [i.sku, i.image as string]));
+    pictureMaps.set(catalogue, map);
+  }
+  return map.get(sku);
+}
+
+export function staffView(order: Order, hours: WeekHours, special?: Record<string, DayHours | null>, catalogue?: CollectCatalogue) {
   const { token: _token, ...rest } = order;
   void _token;
   const card = order.card ? { ...order.card, checkoutUrl: null } : undefined;
-  return { ...rest, card, itemsPence: order.itemsPence ?? order.totalPence, feePence: feeNow(order), holdUntil: holdUntil(order.slot.day, hours, special).toISOString() };
+  const lines = order.lines.map(l => {
+    const image = pictureOf(catalogue, l.sku);
+    return image ? { ...l, image } : l;
+  });
+  return { ...rest, lines, card, itemsPence: order.itemsPence ?? order.totalPence, feePence: feeNow(order), holdUntil: holdUntil(order.slot.day, hours, special).toISOString() };
 }
 export type StaffOrderView = ReturnType<typeof staffView>;

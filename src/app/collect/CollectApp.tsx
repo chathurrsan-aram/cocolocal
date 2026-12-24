@@ -11,7 +11,7 @@ import {
 import type { PublicItem } from '@/lib/collect/catalogue';
 import { formatPence } from '@/lib/collect/basket';
 import { normaliseEmail, normaliseUkMobile } from '@/lib/wheel/contact';
-import { ItemIcon, ItemPicture, CATEGORY_SHORT } from './ItemIcon';
+import { ItemPicture, CATEGORY_SHORT } from './ItemIcon';
 import { BASKET_KEY, DETAILS_KEY, ORDERS_KEY } from './keys';
 
 type ShopInfo = { name: string; address: string; phone: string; telephone: string; directions: string; hours: { days: string; time: string }[] };
@@ -89,6 +89,9 @@ function validate(d: Details, needsAge: boolean): FieldErrors {
 const FIELD_LABELS: Record<keyof Details, string> = {
   name: 'Name', mobile: 'Mobile', email: 'Email', note: 'Note for the shop', whatsappUpdates: 'WhatsApp updates', ageConfirmed: '18+ confirmation',
 };
+
+/** "30p" in sentences (prices in lists stay £0.30). */
+const feeWords = (pence: number) => (pence < 100 ? `${pence}p` : formatPence(pence));
 
 export default function CollectApp() {
   const [cat, setCat] = useState<Catalogue | null>(null);
@@ -363,7 +366,7 @@ export default function CollectApp() {
               <div className="cc-hero-text">
                 <p className="cc-eyebrow">Click &amp; collect at 210 High Road</p>
                 <h1 id="cc-title" ref={heading} tabIndex={-1}>Order now, <span>collect</span> from the counter</h1>
-                <p>Pick your shopping, choose a time and we’ll have it bagged at the counter. {payments.card ? 'Pay online or in store' : 'Pay in store when you collect'}{payments.feePence ? `, with a ${formatPence(payments.feePence)} collection fee per order.` : '.'}</p>
+                <p>Pick your shopping, choose a time and we’ll have it bagged at the counter. {payments.card ? 'Pay online or in store' : 'Pay in store when you collect'}{payments.feePence ? `, with a ${feeWords(payments.feePence)} collection fee per order.` : '.'}</p>
                 <p className="cc-hero-next">
                   <Clock size={18} aria-hidden="true" />
                   {opensOn ? <span>First collections: <strong>{dayName(opensOn)}</strong></span>
@@ -538,7 +541,7 @@ export default function CollectApp() {
                     <Store size={22} aria-hidden="true" />
                     <span><strong>Pay in store when you collect</strong><span>Card or cash at the till.</span></span>
                   </label>
-                  {payments.feePence > 0 && <p className="cc-pay-fee">A {formatPence(payments.feePence)} collection fee is added to every order, however you pay.</p>}
+                  {payments.feePence > 0 && <p className="cc-pay-fee">A {feeWords(payments.feePence)} collection fee is added to every order, however you pay.</p>}
                 </fieldset>
                 <button type="submit" className="cc-btn cc-btn-primary cc-btn-block">Review your order <ArrowRight size={18} aria-hidden="true" /></button>
                 <p className="cc-fineprint">We use your details only for this order. <Link href="/collect/privacy">How we look after them</Link></p>

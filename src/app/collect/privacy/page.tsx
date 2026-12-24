@@ -21,6 +21,7 @@ export default function CollectPrivacy() {
         <li>Your name and mobile number, so we can find your order and call if there’s a problem.</li>
         <li>Your email address, if you give one, for your order confirmation and updates.</li>
         <li>What you ordered, when you’re collecting, and any note you leave for us.</li>
+        <li>If you pay online: whether the payment was held, charged or released, and how much. Your card details go straight to Stripe, so we never see or keep your card number.</li>
         <li>For orders with 18+ items: that you confirmed the person collecting is 18 or over, and whether ID was checked or the items were kept back. The law on selling alcohol needs this.</li>
       </ul>
 
@@ -29,7 +30,9 @@ export default function CollectPrivacy() {
       <ul>
         <li>Vercel, which hosts this website.</li>
         <li>Upstash, the database where orders are saved.</li>
+        <li>Stripe, which takes card payments. Stripe also keeps its own record of each payment, as the rules on payments require, under <a href="https://stripe.com/gb/privacy">its privacy policy</a>.</li>
         <li>Resend, which sends order emails.</li>
+        <li>The notification service of the shop’s own phones (Apple, Google or Mozilla), which carries the new-order alert to staff: your first name, collection time and total. It’s encrypted, so the service can’t read it.</li>
         <li>WhatsApp (Meta), only if you ask for WhatsApp updates, and for the shop’s own new-order alert.</li>
       </ul>
 

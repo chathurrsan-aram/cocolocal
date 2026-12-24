@@ -2,7 +2,7 @@
 // staff alone, so the owner can place one real order first, and the website shows no button.
 // Pure, so the gate, the site header and the tests all agree on the same moment.
 import { collectMode } from './mode.ts';
-import { launchCalendar } from '../../data/collect/config.ts';
+import { launchCalendar, pickup } from '../../data/collect/config.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -20,3 +20,12 @@ export function collectButton(env: Env = process.env, now = new Date()): { opens
   const from = publicFrom(env);
   return from ? { opensAt: from.toISOString(), openNow: now.getTime() >= from.getTime() } : null;
 }
+
+/** The collection fee per order, in pence: COLLECT_FEE_PENCE when it's a sensible number, else the shop's setting. */
+export function collectionFee(env: Env = process.env): number {
+  const raw = env.COLLECT_FEE_PENCE?.trim();
+  return raw && /^\d{1,3}$/.test(raw) ? Number(raw) : pickup.collectionFeePence;
+}
+
+/** "30p", or "£1.20" from a pound up. */
+export const feeLabel = (pence: number) => (pence < 100 ? `${pence}p` : `£${(pence / 100).toFixed(2)}`);
