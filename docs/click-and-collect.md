@@ -9,9 +9,13 @@ shop-approved collection price list.
 | `/collect` (and `/order`, which redirects there) | The customer shop: basket, collection time, details, review |
 | `/collect/order/CODE` | The customer's order page. It updates as the shop works on the order |
 | `/admin` | The staff orders screen (staff PIN). New orders chime and pop up |
+| `/collect/privacy` | Privacy notice for customers, linked from the details step |
 | `/api/collect/...` | The API behind all of the above |
 
-None of these are linked from the main site, in the sitemap or indexed. `scripts/check-site.mjs`
+`/click-and-collect` is separate: a public "coming soon" page for social posts. It takes no orders and
+collects no details, and the site checks fail the build if it links to `/collect` before launch.
+
+None of the `/collect` addresses are linked from the main site, in the sitemap or indexed. `scripts/check-site.mjs`
 fails the build if that changes.
 
 ## Modes: `COLLECT_MODE`
@@ -108,8 +112,16 @@ on it.
 
 ## Before going live (not done yet)
 
+Checked 24 December 2026: the demo works end to end (order, staff screen, accept to collected),
+but Redis still isn't reachable on the live site (`/api/list` answers 503), and online payment
+(Stripe) isn't built, so customers pay in store.
+
+
 - A dated, shop-approved collection price list (per item: price, pack, availability, allergens) in
   `src/data/collect/approved.ts`.
 - Redis connected, `COLLECT_STAFF_PIN` set, emails from the shop's own domain, a permanent WhatsApp
   token.
 - Decisions still open in the brief: online payment, slot rules, no-shows, data retention.
+- Check the privacy notice (`src/app/collect/privacy/page.tsx`) names the business as it is
+  registered, and update its list of services if any change.
+- When live, point `/click-and-collect` at `/collect` and update the site checks to match.

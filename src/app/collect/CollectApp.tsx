@@ -541,6 +541,7 @@ export default function CollectApp() {
                   {payments.feePence > 0 && <p className="cc-pay-fee">A {formatPence(payments.feePence)} collection fee is added to every order, however you pay.</p>}
                 </fieldset>
                 <button type="submit" className="cc-btn cc-btn-primary cc-btn-block">Review your order <ArrowRight size={18} aria-hidden="true" /></button>
+                <p className="cc-fineprint">We use your details only for this order. <Link href="/collect/privacy">How we look after them</Link></p>
               </form>
             </section>
           )}
