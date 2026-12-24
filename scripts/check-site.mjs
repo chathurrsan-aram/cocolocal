@@ -2,11 +2,13 @@ import { readFile, access } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 
 // Validate the actual production output, including links produced from shared data.
-const routes = ['/', '/products', '/about', '/contact', '/delivery', '/property-guide', '/wheel', '/wheel/terms', '/wheel/privacy'];
+const routes = ['/', '/products', '/about', '/contact', '/delivery', '/property-guide', '/wheel', '/wheel/terms', '/wheel/privacy', '/click-and-collect'];
 const pages = new Map(await Promise.all(routes.map(async route => [route,
   await readFile(`.next/server/app/${route === '/' ? 'index' : route.slice(1)}.html`, 'utf8')
 ])));
 const forbidden = /07XXXXXXXXX|hello@cocolocal\.co\.uk|VIDEO PLACEHOLDER|PRODUCT IMAGE|href="#"|30–45 minutes/;
+// The website may link to /collect only on the live shop (COLLECT_MODE=live), from its opening time.
+const collectLive = String(process.env.COLLECT_MODE ?? '').trim().toLowerCase() === 'live';
 let checkedLinks = 0;
 for (const [route, html] of pages) {
   assert(!forbidden.test(html), `${route}: obsolete placeholder content`);
@@ -24,6 +26,7 @@ for (const [route, html] of pages) {
     if (!href.startsWith('/') && !href.startsWith('#')) continue;
     const target = new URL(href, `https://cocolocal.co.uk${route}`);
     if (target.pathname.startsWith('/video/')) { await access(`public${target.pathname}`); checkedLinks++; continue; }
+    if (collectLive && target.pathname === '/collect') { checkedLinks++; continue; } // rendered on request
     assert(pages.has(target.pathname), `${route}: missing route ${href}`);
     if (target.hash) {
       assert(pages.get(target.pathname).includes(`id="${decodeURIComponent(target.hash.slice(1))}"`),
@@ -72,15 +75,21 @@ for (const [route, html] of pages) assert(!html.includes('href="/list"'), `${rou
 let listImages = 0;
 for (const [, src] of list.matchAll(/"img":\s*"(\/list\/img\/[^"]+)"/g)) { await access(`public${src}`); listImages++; }
 assert(listImages > 0, 'Cash and carry list must reference its handwriting crops');
-// Click & collect is unlisted: off on the live site unless COLLECT_MODE says otherwise,
-// never linked from the main site, never in the sitemap, and every page guarded and noindex.
+// Click & collect is off on the live site unless COLLECT_MODE says otherwise. The website links
+// to /collect only when it is live (and then only from the opening time, which the pages check),
+// never to the staff screen or the old /order address; none of them are in the sitemap, and every
+// page is guarded and noindex.
 // (Read as text, not imported: the build's Node version may not run TypeScript files.)
 const collectModeSrc = await rf('src/lib/collect/mode.ts', 'utf8');
 assert(collectModeSrc.includes("env.VERCEL_ENV === 'production'") && collectModeSrc.includes("return isProduction(env) ? 'off' : 'preview';"),
   'Click & collect must default to off on the live site');
 for (const [route, html] of pages) {
-  assert(!/href="\/(?:collect|order|admin)(?:[/?#"])/.test(html), `${route}: click & collect or staff screen linked from the main site`);
+  assert(!/href="\/(?:order|admin)(?:[/?#"])/.test(html), `${route}: staff screen or old order page linked from the main site`);
+  assert(!/href="\/collect\/(?!privacy")/.test(html), `${route}: links into click & collect past its front page`);
+  if (!collectLive) assert(!/href="\/collect(?:[?#"])/.test(html), `${route}: click & collect linked before it is live`);
 }
+const soonPage = pages.get('/click-and-collect');
+assert(collectLive || soonPage.includes('COMING SOON'), '/click-and-collect must say coming soon until click & collect is live');
 assert(!/\/(?:collect|order|admin)</.test(sitemap), 'Click & collect pages must not be in the sitemap');
 for (const file of ['src/app/collect/layout.tsx', 'src/app/admin/layout.tsx']) {
   const src = await rf(file, 'utf8');

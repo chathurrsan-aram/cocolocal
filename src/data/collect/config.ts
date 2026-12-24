@@ -28,9 +28,43 @@ export const pickup = {
   maxQtyPerLine: 6,
   /** ISO dates (YYYY-MM-DD, UK) with no collections, e.g. "2026-12-25". */
   closures: [] as string[],
+  /** Days with different hours (UK dates): see launchCalendar. */
+  specialHours: {} as Record<string, DayHours | null>,
+  /** No collections before this UK date (null: no limit). */
+  firstDay: null as string | null,
+  /** Added to every order once, card or in the shop (owner, 24 Dec 2026: about 30p). COLLECT_FEE_PENCE overrides it. */
+  collectionFeePence: 30,
+  /**
+   * Card payment for baskets with vapes. Off until Stripe approves vape sales (e-cigarettes are
+   * on Stripe's restricted list); until then those baskets are paid in the shop.
+   * COLLECT_VAPES_BY_CARD=1 turns it on without a code change.
+   */
+  vapesByCard: false,
 };
 
 export type PickupConfig = typeof pickup;
+
+/**
+ * The real calendar, applied by the live site (runtime.ts); tests use the plain rules above.
+ * Owner, 24 Dec 2026: 9am to 9pm on Christmas Day, Boxing Day, New Year's Eve and New Year's
+ * Day (licensed hours follow), and click & collect starts on the 27th.
+ */
+export const launchCalendar: Pick<PickupConfig, 'specialHours' | 'firstDay'> & { publicFrom: string } = {
+  specialHours: {
+    '2026-12-25': { opens: '09:00', closes: '21:00' },
+    '2026-12-26': { opens: '09:00', closes: '21:00' },
+    '2026-12-31': { opens: '09:00', closes: '21:00' },
+    '2027-01-01': { opens: '09:00', closes: '21:00' },
+  },
+  firstDay: '2026-12-27',
+  /**
+   * Customers can order from 9am UK time (GMT in December) on Sunday 27 December. Until then the
+   * live shop opens only for signed-in staff, so the owner can place one real order first (owner,
+   * 24 Dec 2026: no test mode, "just the real thing"). COLLECT_PUBLIC_FROM overrides it: an ISO
+   * time, or "now". The website's Click & collect buttons appear at the same moment.
+   */
+  publicFrom: '2026-12-27T09:00:00Z',
+};
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 

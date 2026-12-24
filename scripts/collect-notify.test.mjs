@@ -6,7 +6,7 @@ import { fixtureCatalogue } from '../src/data/collect/fixture.ts';
 import { shop } from '../src/lib/shop.ts';
 import { createOrder, staffAction } from '../src/lib/collect/service.ts';
 import { renderOrderEmail, renderWhatsApp, waLink, escapeHtml, maskEmail, maskMobile, slotShort, slotLong } from '../src/lib/collect/notify/render.ts';
-import { emailConfigFromEnv, whatsappConfigFromEnv, sendEmail, sendWhatsApp, SANDBOX_FROM } from '../src/lib/collect/notify/send.ts';
+import { emailConfigFromEnv, whatsappConfigFromEnv, sendEmail, sendWhatsApp, SANDBOX_FROM, SHOP_EMAIL_FROM, RESEND_TEST_FROM } from '../src/lib/collect/notify/send.ts';
 import { notifyOrder, plan } from '../src/lib/collect/notify/index.ts';
 import { londonTime } from '../src/lib/collect/time.ts';
 
@@ -82,7 +82,7 @@ test('wa.me links, masking and escaping helpers', () => {
 
 test('providers switch on from environment variables only', () => {
   assert.equal(emailConfigFromEnv({}), null);
-  assert.deepEqual(emailConfigFromEnv({ RESEND_API_KEY: 're_1' }, 'shop@example.com'), { provider: 'resend', apiKey: 're_1', from: 'Coco Local <onboarding@resend.dev>', replyTo: 'shop@example.com' });
+  assert.deepEqual(emailConfigFromEnv({ RESEND_API_KEY: 're_1' }, 'shop@example.com'), { provider: 'resend', apiKey: 're_1', from: 'Coco Local <orders@cocolocal.co.uk>', replyTo: 'shop@example.com' });
   assert.equal(whatsappConfigFromEnv({}), null);
   assert.deepEqual(whatsappConfigFromEnv({ TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't' }), { provider: 'twilio', accountSid: 'AC1', authToken: 't', from: SANDBOX_FROM, sandbox: true });
   assert.equal(whatsappConfigFromEnv({ TWILIO_ACCOUNT_SID: 'AC1', TWILIO_AUTH_TOKEN: 't', TWILIO_WHATSAPP_FROM: '+447000000000' }).from, 'whatsapp:+447000000000');
@@ -113,6 +113,33 @@ test('Resend and Twilio requests have the right shape; failures are reported, no
   assert.match(notJoined.error, /has not joined the Twilio sandbox/);
   const down = await sendEmail({ provider: 'resend', apiKey: 'k', from: 'f', replyTo: null }, { to: 'a@b.c', subject: 's', html: 'h', text: 't' }, async () => { throw new Error('network down'); });
   assert.deepEqual(down, { ok: false, error: 'network down', provider: 'resend' });
+});
+
+test('emails come from the shop\'s domain; before Resend has verified it, the test sender is tried once', async () => {
+  const cfg = { provider: 'resend', apiKey: 're_k', from: SHOP_EMAIL_FROM, replyTo: null };
+  const seen = [];
+  const unverified = async (url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push({ from: body.from, key: init.headers['Idempotency-Key'] });
+    return body.from === SHOP_EMAIL_FROM
+      ? new Response(JSON.stringify({ statusCode: 403, name: 'validation_error', message: 'The cocolocal.co.uk domain is not verified. Please, add and verify your domain on https://resend.com/domains' }), { status: 403 })
+      : new Response(JSON.stringify({ id: 'em_test' }), { status: 200 });
+  };
+  const msg = { to: 'owner@example.com', subject: 's', html: 'h', text: 't', idempotencyKey: 'order-AB23' };
+  assert.deepEqual(await sendEmail(cfg, msg, unverified), { ok: true, id: 'em_test', provider: 'resend' });
+  assert.deepEqual(seen, [{ from: SHOP_EMAIL_FROM, key: 'order-AB23' }, { from: RESEND_TEST_FROM, key: 'order-AB23:test-sender' }]);
+
+  // Any other failure is reported as it is, with no second try.
+  seen.length = 0;
+  const refused = async (url, init) => { seen.push(JSON.parse(init.body).from); return new Response(JSON.stringify({ message: 'API key is invalid' }), { status: 401 }); };
+  assert.deepEqual(await sendEmail(cfg, msg, refused), { ok: false, error: 'API key is invalid', provider: 'resend' });
+  assert.equal(seen.length, 1);
+
+  // If the test sender can't reach that address either, the first (clearer) reason is kept.
+  const both = async (url, init) => JSON.parse(init.body).from === SHOP_EMAIL_FROM
+    ? new Response(JSON.stringify({ message: 'The cocolocal.co.uk domain is not verified.' }), { status: 403 })
+    : new Response(JSON.stringify({ message: 'You can only send testing emails to your own email address' }), { status: 403 });
+  assert.match((await sendEmail(cfg, msg, both)).error, /domain is not verified/);
 });
 
 test('who gets told: shop on new and cancelled orders, customer on every status change', async () => {

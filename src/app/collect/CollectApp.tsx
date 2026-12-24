@@ -6,20 +6,23 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 import {
   ShoppingBasket, Search, X, Plus, Minus, ChevronLeft, Clock, MapPin, Store, CreditCard, Banknote, Trash2, Info,
-  ShieldCheck, ArrowRight, Check, LoaderCircle, Pause, Phone,
+  ShieldCheck, ArrowRight, Check, LoaderCircle, Pause, Phone, CalendarClock, ChevronRight, Lock,
 } from 'lucide-react';
 import type { PublicItem } from '@/lib/collect/catalogue';
 import { formatPence } from '@/lib/collect/basket';
 import { normaliseEmail, normaliseUkMobile } from '@/lib/wheel/contact';
-import { ItemIcon, CATEGORY_SHORT } from './ItemIcon';
+import { ItemPicture, CATEGORY_SHORT } from './ItemIcon';
 import { BASKET_KEY, DETAILS_KEY, ORDERS_KEY } from './keys';
 
 type ShopInfo = { name: string; address: string; phone: string; telephone: string; directions: string; hours: { days: string; time: string }[] };
-type Category = { id: string; title: string; image: string };
+type Category = { id: string; title: string };
+type Payments = { card: boolean; cardTest: boolean; vapesByCard: boolean; feePence: number };
 type Catalogue = {
-  test: boolean; version: string; categories: Category[]; items: PublicItem[]; paused: boolean;
+  test: boolean; fixture: boolean; version: string; categories: Category[]; items: PublicItem[]; paused: boolean;
   limits: { maxLines: number; maxQtyPerLine: number }; shop: ShopInfo;
+  payments?: Payments; opensOn?: string | null;
 };
+type PayChoice = 'card' | 'in-store';
 type Slot = { start: string; end: string; day: string; label: string; full: boolean };
 type SlotDay = { day: string; label: string; slots: Slot[]; closed?: boolean };
 type Substitute = 'none' | 'similar';
@@ -47,10 +50,18 @@ const SERVER_ERRORS: Record<string, { message: string; step?: Step; field?: keyo
   'bad-quantity': { message: 'Please check the quantities in your basket.', step: 'basket' },
   'too-many-lines': { message: 'That’s more different items than one order can hold.', step: 'basket' },
   empty: { message: 'Your basket is empty.', step: 'shop' },
-  'payment-unavailable': { message: 'Paying online isn’t available yet, so please pay in store.', step: 'details' },
+  'payment-unavailable': { message: 'Card payments aren’t working right now. Please choose to pay in store, or try again in a minute.', step: 'details' },
+  'card-not-for-vapes': { message: 'Baskets with vapes are paid in store for now, so please choose to pay when you collect.', step: 'details' },
+  'not-ready': { message: 'Click & collect isn’t taking orders yet. Please try again later, or pop in.' },
   paused: { message: 'The shop has paused new orders for a little while. Please try again soon, or give us a call.' },
   'rate-limited': { message: 'That’s a lot of orders from one connection. Please wait a few minutes and try again.' },
 };
+
+/** "Sunday 27 December" for a London day key like 2026-12-27. */
+function dayName(day: string) {
+  const d = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/London' });
+}
 
 const readStep = (): Step => {
   const h = window.location.hash.replace(/^#\/?/, '');
@@ -79,6 +90,9 @@ const FIELD_LABELS: Record<keyof Details, string> = {
   name: 'Name', mobile: 'Mobile', email: 'Email', note: 'Note for the shop', whatsappUpdates: 'WhatsApp updates', ageConfirmed: '18+ confirmation',
 };
 
+/** "30p" in sentences (prices in lists stay £0.30). */
+const feeWords = (pence: number) => (pence < 100 ? `${pence}p` : formatPence(pence));
+
 export default function CollectApp() {
   const [cat, setCat] = useState<Catalogue | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -97,6 +111,7 @@ export default function CollectApp() {
   const [placing, setPlacing] = useState(false);
   const [announce, setAnnounce] = useState('');
   const [recent, setRecent] = useState<{ code: string; token: string } | null>(null);
+  const [pay, setPay] = useState<PayChoice | null>(null);
   const clientToken = useRef<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
@@ -140,8 +155,6 @@ export default function CollectApp() {
     if (restored) localStorage.setItem(BASKET_KEY, JSON.stringify({ lines, at: Date.now() }));
   }, [lines, restored]);
 
-  // A changed basket, time or details is a different order: a fresh token for the next submit.
-  useEffect(() => { clientToken.current = null; }, [lines, slot, details]);
 
   const priced = useMemo(() => lines.flatMap(line => {
     const item = bySku.get(line.sku);
@@ -150,7 +163,17 @@ export default function CollectApp() {
   const total = priced.reduce((s, x) => s + x.item.pricePence * x.line.qty, 0);
   const count = priced.reduce((s, x) => s + x.line.qty, 0);
   const hasAlcohol = priced.some(x => x.item.ageRestriction === 18);
+  const hasVape = priced.some(x => x.item.category === 'vapes');
   const paused = Boolean(cat?.paused);
+  const opensOn = cat?.opensOn ?? null;
+  const blocked = paused || Boolean(opensOn);
+  const payments: Payments = cat?.payments ?? { card: false, cardTest: false, vapesByCard: false, feePence: 0 };
+  const fee = total > 0 ? payments.feePence : 0;
+  const grand = total + fee;
+  const cardAllowed = payments.card && (!hasVape || payments.vapesByCard);
+  const payment: PayChoice = cardAllowed && pay !== 'in-store' ? 'card' : 'in-store';
+  // A changed basket, time, details or payment is a different order: a fresh token for the next submit.
+  useEffect(() => { clientToken.current = null; }, [lines, slot, details, payment]);
 
   const loadSlots = useCallback(async () => {
     try {
@@ -241,7 +264,7 @@ export default function CollectApp() {
         body: JSON.stringify({
           clientToken: clientToken.current, lines, slotStart: slot.start,
           name: details.name, mobile: details.mobile, email: details.email || null, note: details.note || null,
-          ageConfirmed: hasAlcohol ? details.ageConfirmed : false, whatsappUpdates: details.whatsappUpdates, payment: 'in-store',
+          ageConfirmed: hasAlcohol ? details.ageConfirmed : false, whatsappUpdates: details.whatsappUpdates, payment,
         }),
       });
       if (res.status === 401) { window.location.href = '/collect/unlock'; return; }
@@ -254,7 +277,8 @@ export default function CollectApp() {
           const next = [{ code: data.code, token: data.token, at: Date.now() }, ...(Array.isArray(orders) ? orders : []).filter((o: { code: string }) => o.code !== data.code)].slice(0, 10);
           localStorage.setItem(ORDERS_KEY, JSON.stringify(next));
         } catch { /* the link in the URL still works */ }
-        window.location.href = `/collect/order/${data.code}?t=${encodeURIComponent(data.token)}&new=1`;
+        // Card orders go on to Stripe's secure page; the order page picks up from there.
+        window.location.href = data.checkoutUrl || `/collect/order/${data.code}?t=${encodeURIComponent(data.token)}&new=1`;
         return;
       }
       if (data.error === 'in-progress') {
@@ -268,6 +292,7 @@ export default function CollectApp() {
       if (known.field) setErrors({ [known.field]: known.message });
       setFormError(known.message);
       if (data.error === 'paused') setCat(c => (c ? { ...c, paused: true } : c));
+      if (data.error === 'card-not-for-vapes' || data.error === 'payment-unavailable') setPay('in-store');
     } catch {
       setFormError('We couldn’t reach the shop. Check your connection and try again.');
     } finally {
@@ -302,7 +327,9 @@ export default function CollectApp() {
           </div>
           {cat.test && (
             <p className="cc-demo" role="note">
-              <strong>Demo</strong> Sample items and prices. Nothing to pay. Orders go to the shop’s demo screen.
+              {cat.fixture
+                ? <><strong>Demo</strong> Sample items and prices. Nothing to pay. Orders go to the shop’s demo screen.</>
+                : <><strong>Test site</strong> Real items and prices, but card payments are in test mode and nothing is charged.</>}
             </p>
           )}
         </header>
@@ -310,6 +337,13 @@ export default function CollectApp() {
       shop={cat.shop}
     >
       <p className="cc-sr" aria-live="polite">{announce}</p>
+
+      {opensOn && !paused && (
+        <div className="cc-banner cc-banner-info cc-banner-soon" role="status">
+          <CalendarClock size={18} aria-hidden="true" />
+          <span>Click &amp; collect opens on <strong>{dayName(opensOn)}</strong>. Have a look around: you can order from then.</span>
+        </div>
+      )}
 
       {paused && (
         <div className="cc-banner cc-banner-warn" role="status">
@@ -332,10 +366,12 @@ export default function CollectApp() {
               <div className="cc-hero-text">
                 <p className="cc-eyebrow">Click &amp; collect at 210 High Road</p>
                 <h1 id="cc-title" ref={heading} tabIndex={-1}>Order now, <span>collect</span> from the counter</h1>
-                <p>Pick your shopping, choose a time, and pay in store when you collect. No delivery fees, no waiting around.</p>
+                <p>Pick your shopping, choose a time and we’ll have it bagged at the counter. {payments.card ? 'Pay online or in store' : 'Pay in store when you collect'}{payments.feePence ? `, with a ${feeWords(payments.feePence)} collection fee per order.` : '.'}</p>
                 <p className="cc-hero-next">
                   <Clock size={18} aria-hidden="true" />
-                  {firstSlot ? <span>Next collection: <strong>{firstSlot.dayLabel.toLowerCase() === 'today' ? 'today' : firstSlot.dayLabel}, {firstSlot.label}</strong></span>
+                  {opensOn ? <span>First collections: <strong>{dayName(opensOn)}</strong></span>
+                    : firstSlot ? <span>Next collection: <strong>{firstSlot.dayLabel.toLowerCase() === 'today' ? 'today' : firstSlot.dayLabel}, {firstSlot.label}</strong></span>
+                    : days ? <span>No collection times left today. Call us on <a href={cat.shop.telephone}>{cat.shop.phone}</a></span>
                     : <span>Loading collection times…</span>}
                 </p>
               </div>
@@ -347,28 +383,30 @@ export default function CollectApp() {
               <label className="cc-search">
                 <Search size={18} aria-hidden="true" />
                 <span className="cc-sr">Search the shop</span>
-                <input type="search" placeholder="Search milk, bread, cat food…" value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" />
+                <input type="search" placeholder={cat.fixture ? 'Search milk, bread, cat food…' : `Search ${cat.items.length.toLocaleString('en-GB')} products: Coke, Haribo, milk…`} value={query} onChange={e => setQuery(e.target.value)} autoComplete="off" />
                 {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X size={16} /></button>}
               </label>
               <div className="cc-chips" role="group" aria-label="Categories">
                 {[{ id: 'all', label: 'Everything' }, ...cat.categories.map(c => ({ id: c.id, label: CATEGORY_SHORT[c.id] ?? c.title }))].map(c => (
-                  <button key={c.id} type="button" className="cc-chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>{c.label}</button>
+                  <button key={c.id} type="button" className="cc-chip" aria-pressed={category === c.id} onClick={() => { setCategory(c.id); setQuery(''); }}>{c.label}</button>
                 ))}
               </div>
             </div>
 
-            <Catalogue items={cat.items} categories={cat.categories} query={query} category={category}
-              qtyOf={qtyOf} onOpen={setOpenSku} onQty={setLine} disabled={paused} />
+            <Catalogue items={cat.items} categories={cat.categories} query={query} category={category} sample={cat.fixture}
+              qtyOf={qtyOf} onOpen={setOpenSku} onQty={setLine} disabled={paused}
+              onCategory={id => { setCategory(id); setQuery(''); document.querySelector('.cc-finder')?.scrollIntoView({ block: 'start' }); }} />
           </div>
 
           <aside className="cc-side" aria-label="Your basket">
-            <BasketSummary priced={priced} total={total} count={count} onQty={setLine}
-              action={<button type="button" className="cc-btn cc-btn-primary cc-btn-block" disabled={!count || paused} onClick={() => go('basket')}>Check out <ArrowRight size={18} aria-hidden="true" /></button>} />
+            <BasketSummary priced={priced} total={total} fee={fee} count={count} onQty={setLine}
+              payNote={payments.card ? 'Pay online or in store' : 'Pay in store when you collect'}
+              action={<button type="button" className="cc-btn cc-btn-primary cc-btn-block" disabled={!count || blocked} onClick={() => go('basket')}>{opensOn ? `Ordering opens ${dayName(opensOn).split(' ')[0]}` : 'Check out'} <ArrowRight size={18} aria-hidden="true" /></button>} />
           </aside>
 
           {count > 0 && (
             <div className="cc-bar">
-              <button type="button" className="cc-btn cc-btn-primary cc-btn-block" onClick={() => go('basket')} disabled={paused}>
+              <button type="button" className="cc-btn cc-btn-primary cc-btn-block" onClick={() => go('basket')} disabled={blocked}>
                 <ShoppingBasket size={20} aria-hidden="true" />
                 <span>View basket</span>
                 <span className="cc-bar-meta">{count} item{count === 1 ? '' : 's'} · {formatPence(total)}</span>
@@ -398,7 +436,7 @@ export default function CollectApp() {
               <ul className="cc-lines">
                 {priced.map(({ line, item }) => (
                   <li key={line.sku} className="cc-line">
-                    <ItemIcon icon={item.icon} category={item.category} size="sm" />
+                    <ItemPicture item={item} size="sm" />
                     <div className="cc-line-text">
                       <p className="cc-line-name">{item.name}{item.ageRestriction ? <span className="cc-age">18+</span> : null}</p>
                       <p className="cc-line-meta">{item.packSize} · {formatPence(item.pricePence)} each</p>
@@ -417,11 +455,13 @@ export default function CollectApp() {
                   </li>
                 ))}
               </ul>
-              <div className="cc-total-row"><span>{count} item{count === 1 ? '' : 's'}</span><span>{cat.test ? 'Sample total' : 'Total'} <strong>{formatPence(total)}</strong></span></div>
+              <Totals count={count} items={total} fee={fee} sample={cat.fixture} />
               {hasAlcohol && <p className="cc-note"><ShieldCheck size={18} aria-hidden="true" /><span>Your basket has 18+ items. Whoever collects shows photo ID if they look under 25 (Challenge 25).</span></p>}
-              <p className="cc-note cc-note-soft"><Banknote size={18} aria-hidden="true" /><span>You pay in store when you collect, by card or cash. If the till price is lower, you pay the lower price.</span></p>
+              <p className="cc-note cc-note-soft"><Banknote size={18} aria-hidden="true" /><span>{payments.card
+                ? 'Pay now by card, or in store when you collect. Anything we can’t supply comes off what you pay.'
+                : 'You pay in store when you collect, by card or cash. Anything we can’t supply comes off what you pay.'}</span></p>
               <div className="cc-actions">
-                <button type="button" className="cc-btn cc-btn-primary cc-btn-block" onClick={() => go('time')} disabled={paused}>Choose a collection time <ArrowRight size={18} aria-hidden="true" /></button>
+                <button type="button" className="cc-btn cc-btn-primary cc-btn-block" onClick={() => go('time')} disabled={blocked}>Choose a collection time <ArrowRight size={18} aria-hidden="true" /></button>
                 <button type="button" className="cc-btn cc-btn-ghost cc-btn-block" onClick={() => go('shop')}>Keep shopping</button>
               </div>
             </section>
@@ -430,7 +470,7 @@ export default function CollectApp() {
           {step === 'time' && (
             <TimePicker days={days} error={slotsError} slot={slot} onPick={s => { setSlot(s); setFormError(null); }} onRetry={loadSlots}
               hasAlcohol={hasAlcohol} heading={heading}
-              onContinue={() => go('details')} paused={paused} />
+              onContinue={() => go('details')} paused={blocked} />
           )}
 
           {step === 'details' && (
@@ -484,18 +524,27 @@ export default function CollectApp() {
                 )}
                 <fieldset className="cc-pay">
                   <legend>How you’ll pay</legend>
-                  <label className="cc-pay-option is-selected">
-                    <input type="radio" name="payment" value="in-store" checked readOnly />
+                  {payments.card && (
+                    <label className={`cc-pay-option${payment === 'card' ? ' is-selected' : ''}${cardAllowed ? '' : ' is-disabled'}`}>
+                      <input type="radio" name="payment" value="card" checked={payment === 'card'} disabled={!cardAllowed} onChange={() => setPay('card')} />
+                      <CreditCard size={22} aria-hidden="true" />
+                      <span>
+                        <strong>Pay now by card</strong>
+                        <span>{cardAllowed
+                          ? 'Card, Apple Pay or Google Pay. We hold the amount and only take it when you collect, for what you take home.'
+                          : 'Baskets with vapes are paid in store for now.'}</span>
+                      </span>
+                    </label>
+                  )}
+                  <label className={`cc-pay-option${payment === 'in-store' ? ' is-selected' : ''}`}>
+                    <input type="radio" name="payment" value="in-store" checked={payment === 'in-store'} onChange={() => setPay('in-store')} />
                     <Store size={22} aria-hidden="true" />
                     <span><strong>Pay in store when you collect</strong><span>Card or cash at the till.</span></span>
                   </label>
-                  <label className="cc-pay-option is-disabled">
-                    <input type="radio" name="payment" value="online" disabled />
-                    <CreditCard size={22} aria-hidden="true" />
-                    <span><strong>Pay online by card</strong><span>Coming soon.</span></span>
-                  </label>
+                  {payments.feePence > 0 && <p className="cc-pay-fee">A {feeWords(payments.feePence)} collection fee is added to every order, however you pay.</p>}
                 </fieldset>
                 <button type="submit" className="cc-btn cc-btn-primary cc-btn-block">Review your order <ArrowRight size={18} aria-hidden="true" /></button>
+                <p className="cc-fineprint">We use your details only for this order. <Link href="/collect/privacy">How we look after them</Link></p>
               </form>
             </section>
           )}
@@ -519,7 +568,7 @@ export default function CollectApp() {
                     <li key={line.sku}><span>{line.qty} × {item.name}{item.ageRestriction ? ' (18+)' : ''}<small>{item.packSize}{line.substitute === 'similar' ? ' · similar item OK' : ' · leave out if none'}</small></span><strong>{formatPence(item.pricePence * line.qty)}</strong></li>
                   ))}
                 </ul>
-                <div className="cc-total-row"><span>{cat.test ? 'Sample total' : 'Total'}</span><strong>{formatPence(total)}</strong></div>
+                <Totals items={total} fee={fee} sample={cat.fixture} />
               </div>
               <div className="cc-review-card">
                 <div className="cc-review-row"><p className="cc-review-label">Your details</p><button type="button" className="cc-link" onClick={() => go('details')}>Change</button></div>
@@ -528,13 +577,24 @@ export default function CollectApp() {
                 {details.note.trim() && <p className="cc-review-small">Note: “{details.note.trim()}”</p>}
               </div>
               <div className="cc-review-card cc-review-pay">
-                <Store size={22} aria-hidden="true" />
-                <div><p className="cc-review-label">Payment</p><p>Pay in store when you collect, by card or cash.</p></div>
+                {payment === 'card' ? <CreditCard size={22} aria-hidden="true" /> : <Store size={22} aria-hidden="true" />}
+                <div>
+                  <div className="cc-review-row"><p className="cc-review-label">Payment</p><button type="button" className="cc-link" onClick={() => go('details')}>Change</button></div>
+                  {payment === 'card'
+                    ? <p>Pay now by card. {formatPence(grand)} is held on your card and only taken when you collect, for what you take home.</p>
+                    : <p>Pay in store when you collect, by card or cash.</p>}
+                </div>
               </div>
-              {cat.test && <p className="cc-note cc-note-demo"><Info size={18} aria-hidden="true" /><span>This is a demo: the items and prices are samples and nothing is charged. The shop will see your order on its demo screen.</span></p>}
-              <button type="button" className="cc-btn cc-btn-primary cc-btn-block cc-btn-big" onClick={placeOrder} disabled={placing || paused} aria-busy={placing || undefined}>
-                {placing ? <><LoaderCircle size={20} className="cc-spin" aria-hidden="true" /> Placing your order…</> : <>Place order · {formatPence(total)}</>}
+              {cat.fixture && <p className="cc-note cc-note-demo"><Info size={18} aria-hidden="true" /><span>This is a demo: the items and prices are samples and nothing is charged. The shop will see your order on its demo screen.</span></p>}
+              {!cat.fixture && cat.test && payment === 'card' && payments.cardTest && (
+                <p className="cc-note cc-note-demo"><Info size={18} aria-hidden="true" /><span>Test mode: pay with card number 4242 4242 4242 4242, any future expiry date and any 3-digit code. Nothing is charged.</span></p>
+              )}
+              <button type="button" className="cc-btn cc-btn-primary cc-btn-block cc-btn-big" onClick={placeOrder} disabled={placing || blocked} aria-busy={placing || undefined}>
+                {placing
+                  ? <><LoaderCircle size={20} className="cc-spin" aria-hidden="true" /> {payment === 'card' ? 'Opening secure payment…' : 'Placing your order…'}</>
+                  : payment === 'card' ? <><Lock size={18} aria-hidden="true" /> Pay securely · {formatPence(grand)}</> : <>Place order · {formatPence(grand)}</>}
               </button>
+              {payment === 'card' && <p className="cc-fineprint cc-fineprint-pay">You’ll pay on Stripe’s secure page, then come straight back here.</p>}
               <p className="cc-fineprint">By placing the order you agree we can use your details to prepare it and contact you about it. We keep them for 30 days.</p>
             </section>
           )}
@@ -543,6 +603,7 @@ export default function CollectApp() {
 
       {openItem && (
         <ItemSheet item={openItem} qty={qtyOf(openItem.sku)} substitute={lines.find(l => l.sku === openItem.sku)?.substitute ?? 'similar'}
+          phone={cat.shop.phone} telephone={cat.shop.telephone}
           onClose={() => setOpenSku(null)} onSave={(q, s) => { setLine(openItem.sku, q, s); setOpenSku(null); }} disabled={paused} />
       )}
     </Shell>
@@ -609,53 +670,95 @@ function Stepper({ qty, max, label, onChange, disabled, min = 0 }: { qty: number
   );
 }
 
-function Catalogue({ items, categories, query, category, qtyOf, onOpen, onQty, disabled }: {
-  items: PublicItem[]; categories: Category[]; query: string; category: string;
-  qtyOf: (sku: string) => number; onOpen: (sku: string) => void; onQty: (sku: string, q: number) => void; disabled: boolean;
+const SECTION_PREVIEW = 8;
+const PAGE = 48;
+
+function Catalogue({ items, categories, query, category, sample, qtyOf, onOpen, onQty, onCategory, disabled }: {
+  items: PublicItem[]; categories: Category[]; query: string; category: string; sample: boolean;
+  qtyOf: (sku: string) => number; onOpen: (sku: string) => void; onQty: (sku: string, q: number) => void;
+  onCategory: (id: string) => void; disabled: boolean;
 }) {
-  const q = query.trim().toLowerCase();
-  const matches = items.filter(i => (category === 'all' || i.category === category)
-    && (!q || `${i.name} ${i.packSize} ${CATEGORY_SHORT[i.category] ?? ''}`.toLowerCase().includes(q)));
+  const [shown, setShown] = useState(PAGE);
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  useEffect(() => { setShown(PAGE); }, [query, category]);
+  const matches = useMemo(() => items.filter(i => (category === 'all' || i.category === category)
+    && (!words.length || words.every(w => `${i.name} ${i.brand} ${i.packSize} ${CATEGORY_SHORT[i.category] ?? ''}`.toLowerCase().includes(w)))),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [items, category, words.join(' ')]);
   if (!matches.length) {
-    return <div className="cc-empty"><Search size={28} aria-hidden="true" /><p>Nothing matches “{query}”.</p><p className="cc-review-small">This demo has a small sample range. In the shop there’s a lot more.</p></div>;
+    return (
+      <div className="cc-empty">
+        <Search size={28} aria-hidden="true" />
+        <p>Nothing matches “{query}”.</p>
+        <p className="cc-review-small">{sample ? 'This demo has a small sample range. In the shop there’s a lot more.' : 'Try another word, or call us: we may have it in the shop.'}</p>
+      </div>
+    );
   }
-  const sections = q || category !== 'all'
-    ? [{ id: 'results', title: q ? `${matches.length} result${matches.length === 1 ? '' : 's'}` : CATEGORY_SHORT[category] ?? category, items: matches }]
-    : categories.map(c => ({ id: c.id, title: CATEGORY_SHORT[c.id] ?? c.title, items: matches.filter(i => i.category === c.id) })).filter(s => s.items.length);
+  const browsing = !words.length && category === 'all';
+  const sections = browsing
+    ? categories.map(c => ({ id: c.id, title: c.title, items: matches.filter(i => i.category === c.id) })).filter(s => s.items.length)
+    : [{ id: 'results', title: words.length ? `${matches.length} result${matches.length === 1 ? '' : 's'}` : categories.find(c => c.id === category)?.title ?? CATEGORY_SHORT[category] ?? category, items: matches }];
   return (
     <>
-      {sections.map(section => (
-        <section key={section.id} className="cc-section" aria-labelledby={`cc-sec-${section.id}`}>
-          <h2 id={`cc-sec-${section.id}`}>{section.title}</h2>
-          <ul className="cc-grid">
-            {section.items.map(item => {
-              const qty = qtyOf(item.sku);
-              return (
-                <li key={item.sku} className={`cc-tile${qty ? ' is-in' : ''}`}>
-                  <button type="button" className="cc-tile-main" onClick={() => onOpen(item.sku)} aria-label={`${item.name}, ${item.packSize}, ${formatPence(item.pricePence)}${item.ageRestriction ? ', 18+' : ''}. Details`}>
-                    <ItemIcon icon={item.icon} category={item.category} />
-                    {item.ageRestriction ? <span className="cc-age cc-age-float">18+</span> : null}
-                    <span className="cc-tile-name">{item.name}</span>
-                    <span className="cc-tile-pack">{item.packSize}</span>
-                  </button>
-                  <div className="cc-tile-foot">
-                    <span className="cc-price">{formatPence(item.pricePence)}</span>
-                    {qty
-                      ? <Stepper qty={qty} max={item.maxPerOrder} label={item.name} onChange={n => onQty(item.sku, n)} disabled={disabled} />
-                      : <button type="button" className="cc-add" onClick={() => onQty(item.sku, 1)} disabled={disabled} aria-label={`Add ${item.name}`}><Plus size={16} aria-hidden="true" /> Add</button>}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+      {sections.map(section => {
+        const list = browsing ? section.items.slice(0, SECTION_PREVIEW) : section.items.slice(0, shown);
+        return (
+          <section key={section.id} className="cc-section" aria-labelledby={`cc-sec-${section.id}`}>
+            <div className="cc-section-head">
+              <h2 id={`cc-sec-${section.id}`}>{section.title}</h2>
+              {browsing && section.items.length > SECTION_PREVIEW && (
+                <button type="button" className="cc-see-all" onClick={() => onCategory(section.id)}>
+                  See all {section.items.length} <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <ul className="cc-grid">
+              {list.map(item => {
+                const qty = qtyOf(item.sku);
+                return (
+                  <li key={item.sku} className={`cc-tile${qty ? ' is-in' : ''}${item.image ? ' has-pic' : ''}`}>
+                    <button type="button" className="cc-tile-main" onClick={() => onOpen(item.sku)} aria-label={`${item.name}, ${item.packSize}, ${formatPence(item.pricePence)}${item.ageRestriction ? ', 18+' : ''}. Details`}>
+                      <ItemPicture item={item} />
+                      {item.ageRestriction ? <span className="cc-age cc-age-float">18+</span> : null}
+                      <span className="cc-tile-name">{item.name}</span>
+                      <span className="cc-tile-pack">{item.packSize === 'Each' ? '' : item.packSize}</span>
+                    </button>
+                    <div className="cc-tile-foot">
+                      <span className="cc-price">{formatPence(item.pricePence)}</span>
+                      {qty
+                        ? <Stepper qty={qty} max={item.maxPerOrder} label={item.name} onChange={n => onQty(item.sku, n)} disabled={disabled} />
+                        : <button type="button" className="cc-add" onClick={() => onQty(item.sku, 1)} disabled={disabled} aria-label={`Add ${item.name}`}><Plus size={16} aria-hidden="true" /> Add</button>}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {!browsing && section.items.length > shown && (
+              <div className="cc-more">
+                <button type="button" className="cc-btn cc-btn-ghost" onClick={() => setShown(n => n + PAGE * 2)}>
+                  Show more ({section.items.length - shown} left)
+                </button>
+              </div>
+            )}
+          </section>
+        );
+      })}
     </>
   );
 }
 
-function BasketSummary({ priced, total, count, onQty, action }: {
-  priced: { line: Line; item: PublicItem }[]; total: number; count: number; onQty: (sku: string, q: number) => void; action: ReactNode;
+function Totals({ count, items, fee, sample }: { count?: number; items: number; fee: number; sample?: boolean }) {
+  return (
+    <div className="cc-totals">
+      <div className="cc-totals-row"><span>{count !== undefined ? `${count} item${count === 1 ? '' : 's'}` : 'Items'}</span><span>{formatPence(items)}</span></div>
+      {fee > 0 && <div className="cc-totals-row"><span>Collection fee</span><span>{formatPence(fee)}</span></div>}
+      <div className="cc-totals-row cc-totals-grand"><span>{sample ? 'Sample total' : 'Total'}</span><strong>{formatPence(items + fee)}</strong></div>
+    </div>
+  );
+}
+
+function BasketSummary({ priced, total, fee, count, onQty, action, payNote }: {
+  priced: { line: Line; item: PublicItem }[]; total: number; fee: number; count: number; onQty: (sku: string, q: number) => void; action: ReactNode; payNote: string;
 }) {
   return (
     <div className="cc-summary">
@@ -666,15 +769,16 @@ function BasketSummary({ priced, total, count, onQty, action }: {
         <ul>
           {priced.map(({ line, item }) => (
             <li key={line.sku}>
+              <ItemPicture item={item} size="xs" />
               <span className="cc-summary-name">{item.name}<small>{item.packSize}</small></span>
               <Stepper qty={line.qty} max={item.maxPerOrder} label={item.name} onChange={q => onQty(line.sku, q)} />
             </li>
           ))}
         </ul>
       )}
-      <div className="cc-total-row"><span>{count} item{count === 1 ? '' : 's'}</span><strong>{formatPence(total)}</strong></div>
+      {count > 0 ? <Totals count={count} items={total} fee={fee} /> : null}
       {action}
-      <p className="cc-summary-pay"><Banknote size={16} aria-hidden="true" /> Pay in store when you collect</p>
+      <p className="cc-summary-pay"><Banknote size={16} aria-hidden="true" /> {payNote}</p>
     </div>
   );
 }
@@ -735,8 +839,9 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
 
 const STORAGE_LABEL = { ambient: 'Cupboard', chilled: 'Chilled', frozen: 'Frozen' } as const;
 
-function ItemSheet({ item, qty, substitute, onClose, onSave, disabled }: {
+function ItemSheet({ item, qty, substitute, onClose, onSave, disabled, phone, telephone }: {
   item: PublicItem; qty: number; substitute: Substitute; onClose: () => void; onSave: (qty: number, s: Substitute) => void; disabled: boolean;
+  phone: string; telephone: string;
 }) {
   const [count, setCount] = useState(qty || 1);
   const [sub, setSub] = useState<Substitute>(substitute);
@@ -761,9 +866,9 @@ function ItemSheet({ item, qty, substitute, onClose, onSave, disabled }: {
     <div className="cc-sheet-backdrop" onClick={onClose}>
       <div className="cc-sheet" role="dialog" aria-modal="true" aria-labelledby="cc-sheet-title" onClick={e => e.stopPropagation()}>
         <button ref={close} type="button" className="cc-sheet-close" onClick={onClose} aria-label="Close"><X size={20} /></button>
-        <div className="cc-sheet-hero"><ItemIcon icon={item.icon} category={item.category} size="lg" /></div>
+        <div className={`cc-sheet-hero${item.image ? ' has-pic' : ''}`}><ItemPicture item={item} size="lg" /></div>
         <h2 id="cc-sheet-title">{item.name}</h2>
-        <p className="cc-sheet-meta">{item.packSize} · {STORAGE_LABEL[item.storage]}{item.maxPerOrder < 10 ? ` · up to ${item.maxPerOrder} per order` : ''}</p>
+        <p className="cc-sheet-meta">{item.packSize === 'Each' ? '' : `${item.packSize} · `}{STORAGE_LABEL[item.storage]}{item.maxPerOrder < 10 ? ` · up to ${item.maxPerOrder} per order` : ''}</p>
         <p className="cc-sheet-price">{formatPence(item.pricePence)}</p>
         {item.ageRestriction ? (
           <p className="cc-note"><ShieldCheck size={18} aria-hidden="true" /><span><strong>18+ only.</strong> Whoever collects shows photo ID if they look under 25 (Challenge 25).</span></p>
@@ -771,13 +876,15 @@ function ItemSheet({ item, qty, substitute, onClose, onSave, disabled }: {
         {item.food && allergens && (
           <div className="cc-allergens">
             <h3>Allergens</h3>
-            {allergens.status === 'none-declared' ? <p>None declared.</p> : (
+            {allergens.status === 'ask' ? (
+              <p>We haven’t listed this one’s allergens yet. If you have an allergy, call us on <a href={telephone}>{phone}</a> before you order and we’ll read the pack to you, or check it when you collect.</p>
+            ) : allergens.status === 'none-declared' ? <p>None declared on the pack.</p> : (
               <>
                 {allergens.contains.length > 0 && <p>Contains: <strong>{allergens.contains.join(', ')}</strong></p>}
                 {allergens.mayContain.length > 0 && <p>May contain: {allergens.mayContain.join(', ')}</p>}
               </>
             )}
-            <p className="cc-allergens-src">{allergens.source}. Always check the pack, or ask us in store.</p>
+            {allergens.status !== 'ask' && <p className="cc-allergens-src">From {allergens.source.startsWith('Open Food Facts') ? 'Open Food Facts, matched by barcode' : allergens.source}. Recipes change, so always check the pack, or ask us.</p>}
           </div>
         )}
         <fieldset className="cc-sub">

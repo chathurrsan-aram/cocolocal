@@ -114,7 +114,7 @@
 .ad-code { font-family:var(--display); font-weight:800; font-size:1.15rem; letter-spacing:.08em }
 .ad-code-big { font-size:1.6rem }
 .ad-age { display:inline-block; margin-left:4px; padding:1px 7px; border-radius:999px; background:var(--peach-soft); color:var(--ad-bad); font-size:.7rem; font-weight:800 }
-.ad-test { padding:1px 7px; border-radius:999px; background:var(--paper-2); color:var(--muted); font-size:.68rem; font-weight:800; letter-spacing:.04em; text-transform:uppercase }
+.ad-demo-badge { padding:1px 7px; border-radius:999px; background:var(--paper-2); color:var(--muted); font-size:.68rem; font-weight:800; letter-spacing:.04em; text-transform:uppercase }
 .ad-ago { margin-left:auto; font-size:.78rem; color:var(--muted); white-space:nowrap }
 .ad-card-name { font-weight:800; font-size:1.02rem }
 .ad-card-meta { display:flex; align-items:center; gap:6px; font-size:.86rem; color:var(--ink-2) }
@@ -234,3 +234,37 @@
 @media (prefers-reduced-motion:reduce) {
   .ad-app *, .ad-app *::before, .ad-app *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important }
 }
+
+/* ---------- card payments, unopened orders, phone alerts ---------- */
+.ad-pay { margin-left:auto; padding:2px 9px; border-radius:999px; background:var(--paper-2); color:var(--ink-2); font-size:.72rem; font-weight:800; white-space:nowrap }
+.ad-pay.is-good { background:var(--ad-good-soft); color:var(--ad-good) }
+.ad-pay.is-bad { background:var(--ad-bad-soft); color:var(--ad-bad) }
+.ad-card.is-unopened { border-color:var(--gold); box-shadow:0 0 0 3px rgba(255,223,119,.55),var(--shadow-md); animation:ad-nudge 2.4s ease-in-out infinite }
+.ad-card.is-unopened .ad-code::after { content:"New"; margin-left:8px; padding:1px 8px; border-radius:999px; background:var(--gold); color:var(--ink); font-family:var(--body); font-size:.66rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; vertical-align:middle }
+@keyframes ad-nudge { 50% { box-shadow:0 0 0 6px rgba(255,223,119,.25),var(--shadow-md) } }
+.ad-soon { background:#e7ecfb }
+.ad-soon strong { background:var(--navy); color:#fff }
+.ad-paying { display:flex; align-items:center; justify-content:center; gap:8px; margin:0; padding:7px 14px; background:#eef2fd; color:var(--ink) !important; font-size:.85rem; text-align:center }
+.ad-paying svg { flex:none; color:var(--accent) }
+.ad-devices { display:grid; gap:6px; margin:12px 0 0; padding:0; list-style:none }
+.ad-devices li { display:flex; align-items:center; gap:10px; padding:6px 6px 6px 12px; border-radius:12px; background:var(--paper-2) }
+.ad-devices li > svg { flex:none; color:var(--muted) }
+.ad-devices span { flex:1; min-width:0; display:grid; font-weight:700; font-size:.9rem }
+.ad-devices em { font-style:normal; font-weight:600; color:var(--ad-good) }
+.ad-devices small { font-weight:500; color:var(--muted) }
+.ad-devices .ad-icon-btn { width:40px; height:40px; color:var(--ink-2) }
+.ad-devices .ad-icon-btn:hover { background:#e9dfcd; color:var(--ad-bad) }
+.ad-switch { display:flex; align-items:center; gap:8px; margin-top:12px; font-weight:600; font-size:.9rem; cursor:pointer }
+.ad-switch input { width:20px; height:20px; accent-color:var(--accent) }
+.ad-keycheck { display:grid; gap:8px; justify-items:start; margin-top:12px; padding:12px; border-radius:12px; background:var(--paper-2) }
+.ad-keycheck p { display:flex; align-items:center; gap:6px; margin:0; color:var(--ink) }
+.ad-keycheck p small { color:var(--muted); font-weight:500 }
+.ad-keycheck ul { display:grid; gap:4px; margin:0; padding:0; list-style:none; font-size:.86rem }
+.ad-keycheck li { padding-left:22px; position:relative }
+.ad-keycheck li::before { position:absolute; left:2px; top:0; font-weight:800 }
+.ad-keycheck li.is-ok::before { content:"✓"; color:var(--ad-good) }
+.ad-keycheck li.is-bad { color:var(--ad-bad) }
+.ad-keycheck li.is-bad::before { content:"!"; left:6px }
+.ad-keycheck .ad-btn-soft { background:var(--card); border-color:var(--line-strong) }
+.ad-keycheck .ad-btn-soft:hover:not(:disabled) { background:#fff; border-color:var(--ink) }
+@media (prefers-reduced-motion: reduce) { .ad-card.is-unopened { animation:none } }

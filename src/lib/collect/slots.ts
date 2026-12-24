@@ -1,6 +1,6 @@
 // Collection slots: pure functions over the pickup config and opening hours.
 // Every time is Europe/London. Slot ids are the slot start as an ISO instant.
-import type { PickupConfig, WeekHours } from '../../data/collect/config.ts';
+import type { DayHours, PickupConfig, WeekHours } from '../../data/collect/config.ts';
 import { addDays, clockLabel, dayLabel, londonDayKey, londonTime, minutesOf, weekdayOf } from './time.ts';
 
 export type Slot = {
@@ -26,16 +26,25 @@ export type SlotOptions = {
   taken?: Record<string, number>;
 };
 
+type Special = Record<string, DayHours | null> | undefined;
+
+/** Hours on one UK date: a special day's hours when it has them, else the weekday's. */
+export function hoursOn(day: string, hours: WeekHours, special?: Special): DayHours | null {
+  if (special && Object.prototype.hasOwnProperty.call(special, day)) return special[day] ?? null;
+  return hours[weekdayOf(day)] ?? null;
+}
+
 /** Every slot on a calendar day, ignoring lead time and capacity. */
 export function daySlots(day: string, { config, hours, alcoholHours, hasAlcohol }: SlotOptions): Omit<Slot, 'full'>[] {
   if (config.closures.includes(day)) return [];
-  const open = hours[weekdayOf(day)];
+  if (config.firstDay && day < config.firstDay) return [];
+  const open = hoursOn(day, hours, config.specialHours);
   if (!open) return [];
   let from = minutesOf(open.opens) + config.firstSlotAfterOpenMinutes;
   let until = minutesOf(open.closes);
   const latestStart = until - config.lastSlotBeforeCloseMinutes;
   if (hasAlcohol && alcoholHours) {
-    const licensed = alcoholHours[weekdayOf(day)];
+    const licensed = hoursOn(day, alcoholHours, config.specialHours);
     if (!licensed) return [];
     from = Math.max(from, minutesOf(licensed.opens));
     until = Math.min(until, minutesOf(licensed.closes));
@@ -89,8 +98,8 @@ export function nextSlot(now: Date, opts: SlotOptions): Slot | null {
 }
 
 /** When a ready order stops being held (closing time on its collection day). */
-export function holdUntil(day: string, hours: WeekHours) {
-  const open = hours[weekdayOf(day)];
+export function holdUntil(day: string, hours: WeekHours, special?: Special) {
+  const open = hoursOn(day, hours, special);
   return open ? londonTime(day, open.closes) : londonTime(addDays(day, 1), '00:00');
 }
 

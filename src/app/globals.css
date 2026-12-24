@@ -145,6 +145,10 @@ button:disabled { cursor:wait }
 .page-intro p:not(.eyebrow):not(.intro) { margin-top:18px; max-width:62ch }
 .page-intro h1 { max-width:16ch }
 .delivery-intro { min-height:60vh }
+.page-prose ul { margin-top:18px; padding-left:1.25em; list-style:disc; max-width:62ch }
+.page-prose li + li { margin-top:6px }
+.page-prose h2 { margin-top:36px; font-size:clamp(1.4rem,4vw,1.8rem) }
+.page-prose p a:not(.button) { text-decoration:underline }
 .category-nav { display:flex; flex-wrap:wrap; gap:8px; padding-bottom:40px }
 .category-nav a { padding:9px 16px; background:var(--card); border:1px solid var(--line); border-radius:999px; font-size:.88rem; font-weight:600; color:var(--ink-2); transition:background-color .2s,color .2s,border-color .2s }
 .category-nav a:hover { background:var(--ink); border-color:var(--ink); color:#fff }
@@ -820,4 +824,16 @@ button:disabled { cursor:wait }
 @media (max-width:700px) {
   .gate { grid-template-columns:1fr; min-height:0; padding-block:24px 48px; gap:20px }
   .gate-art { width:140px; justify-self:center }
+}
+
+/* ---------- Click & collect buttons (only once it's open to customers) ---------- */
+.button.collect-button { background:var(--gold); border-color:var(--gold); color:var(--ink); box-shadow:0 1px 0 rgba(255,255,255,.4) inset,0 6px 16px rgba(13,13,67,.14) }
+.button.collect-button:hover { background:#ffd651; border-color:#ffd651; color:var(--ink) }
+.nav-collect-mobile { display:none }
+.mobile-nav .mobile-collect { margin-bottom:6px; border-bottom:0; border-radius:12px; background:var(--gold); color:var(--ink) }
+@media (max-width:700px) {
+  .nav-collect-mobile { display:inline-flex; margin-left:auto; margin-right:8px; padding:8px 14px; min-height:40px; font-size:.86rem; gap:6px }
+}
+@media (max-width:360px) {
+  .nav-collect-mobile svg { display:none }
 }

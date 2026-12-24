@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { collectMode, isProduction } from '../src/lib/collect/mode.ts';
 import { collectRuntime, setupStatus, notifyDeps, DEMO_STAFF_PIN } from '../src/lib/collect/runtime.ts';
 import { FallbackStore, isNetworkError } from '../src/lib/collect/network.ts';
+import { publicFrom, collectButton, collectionFee, feeLabel } from '../src/lib/collect/public.ts';
 import { MemoryStore } from '../src/lib/wheel/memory-store.ts';
 
 const PROD = { VERCEL_ENV: 'production', NODE_ENV: 'production' };
@@ -33,7 +34,9 @@ test('a preview deployment without keys runs the labelled demo: memory store, de
   assert.equal(rt.demoPin, true);
   assert.equal(rt.gate.required, false);
   assert.equal(rt.ctx.ns, 'preview');
-  assert.equal(rt.ctx.catalogue.fixture, true);
+  assert.equal(rt.ctx.catalogue.fixture, false, 'preview links show the real approved list (owner, 24 Dec 2026)');
+  assert.equal(collectRuntime({ ...PREVIEW, COLLECT_PREVIEW_CATALOGUE: 'sample' }).ctx.catalogue.fixture, true, 'the sample list is still one setting away');
+  assert.equal(rt.ctx.config.firstDay, null, 'a preview link can be tried before launch day');
   assert.equal(rt.email, null);
   assert.equal(rt.whatsapp, null);
   assert.equal(rt.shopWhatsApp, '+447483423869', 'alerts go to the shop phone by default');
@@ -46,22 +49,57 @@ test('the demo on the live site needs a secret, has no demo PIN and sits behind 
   assert.equal(rt.storage, 'redis');
   assert.equal(rt.staffPin, '', 'staff sign-in stays off until COLLECT_STAFF_PIN is set');
   assert.equal(rt.demoPin, false);
-  assert.deepEqual(rt.gate, { required: true, password: null });
+  assert.deepEqual(rt.gate, { required: true, password: null, opensAt: null });
   assert.ok(rt.ctx.secret && rt.ctx.secret !== 'demo-collect-secret', 'secret derived from the Redis token');
   const withPin = collectRuntime({ ...PROD, COLLECT_MODE: 'preview', WHEEL_SECRET: 'w', COLLECT_STAFF_PIN: ' 8642 ', COLLECT_GATE_PASSWORD: 'benfleet' });
   assert.equal(withPin.storage, 'memory');
   assert.equal(withPin.staffPin, '8642');
   assert.equal(withPin.ctx.secret, 'w');
-  assert.deepEqual(withPin.gate, { required: true, password: 'benfleet' });
+  assert.deepEqual(withPin.gate, { required: true, password: 'benfleet', opensAt: null });
   assert.equal(setupStatus(withPin).gate, 'password');
 });
 
-test('live mode stays closed while the catalogue is sample data', () => {
+test('live mode opens on the approved list only with Redis, a secret and the staff PIN', () => {
   assert.equal(collectRuntime({ ...PROD, COLLECT_MODE: 'live', WHEEL_SECRET: 'w' }), null, 'live never runs without Redis');
-  const rt = collectRuntime({ ...PROD, COLLECT_MODE: 'live', KV_REST_API_URL: 'https://example.upstash.io', KV_REST_API_TOKEN: 'tok', COLLECT_STAFF_PIN: '8642' });
+  const redis = { KV_REST_API_URL: 'https://example.upstash.io', KV_REST_API_TOKEN: 'tok' };
+  const noPin = collectRuntime({ ...PROD, COLLECT_MODE: 'live', ...redis });
+  assert.equal(noPin.live.ok, false);
+  assert.deepEqual(noPin.live.reasons, ['COLLECT_STAFF_PIN is not set']);
+  const rt = collectRuntime({ ...PROD, COLLECT_MODE: 'live', ...redis, COLLECT_STAFF_PIN: '8642' });
   assert.equal(rt.ctx.ns, 'live');
-  assert.equal(rt.live.ok, false);
-  assert(rt.live.reasons.includes('catalogue is sample data'));
+  assert.equal(rt.ctx.catalogue.fixture, false);
+  assert.equal(rt.ctx.config.firstDay, '2026-12-27', 'collection starts on 27 December');
+  assert.equal(rt.live.ok, true, rt.live.reasons.join('; '));
+  assert.equal(rt.ctx.payments.feePence, 30, '30p collection fee by default');
+  assert.equal(collectRuntime({ ...PROD, COLLECT_MODE: 'live', ...redis, COLLECT_STAFF_PIN: '8642', COLLECT_FEE_PENCE: '25' }).ctx.payments.feePence, 25);
+});
+
+test('the live shop lets in signed-in staff only until the public opening, then everyone', () => {
+  const base = { ...PROD, COLLECT_MODE: 'live', KV_REST_API_URL: 'https://example.upstash.io', KV_REST_API_TOKEN: 'tok', COLLECT_STAFF_PIN: '8642' };
+  const before = collectRuntime({ ...base, COLLECT_PUBLIC_FROM: '2099-01-01T09:00:00Z' });
+  assert.deepEqual(before.gate, { required: true, password: null, opensAt: '2099-01-01T09:00:00.000Z' });
+  assert.equal(setupStatus(before).gate, 'staff-only');
+  assert.equal(setupStatus(before).opensAt, '2099-01-01T09:00:00.000Z');
+  const after = collectRuntime({ ...base, COLLECT_PUBLIC_FROM: '2020-01-01T09:00:00Z' });
+  assert.deepEqual(after.gate, { required: false, password: null, opensAt: null });
+  assert.equal(collectRuntime({ ...base, COLLECT_PUBLIC_FROM: 'now' }).gate.required, false);
+  assert.equal(collectRuntime({ ...base, COLLECT_PUBLIC_FROM: 'not a date' }).gate.opensAt, publicFrom({ COLLECT_MODE: 'live' }).getTime() > Date.now() ? '2026-12-27T09:00:00.000Z' : null, 'a bad value falls back to the planned opening');
+  // The planned opening: 9am UK time (GMT) on Sunday 27 December 2026.
+  assert.equal(publicFrom({ COLLECT_MODE: 'live' }).toISOString(), '2026-12-27T09:00:00.000Z');
+  assert.equal(publicFrom({ COLLECT_MODE: 'preview' }), null, 'a demo has no opening time');
+  assert.equal(collectButton(PROD), null, 'no website button while click & collect is off');
+  assert.deepEqual(collectButton({ COLLECT_MODE: 'live' }, new Date('2026-12-27T08:59:00Z')), { opensAt: '2026-12-27T09:00:00.000Z', openNow: false });
+  assert.equal(collectButton({ COLLECT_MODE: 'live' }, new Date('2026-12-27T09:00:00Z')).openNow, true);
+});
+
+test('the collection fee is 30p unless COLLECT_FEE_PENCE sets a sensible number', () => {
+  assert.equal(collectionFee({}), 30);
+  assert.equal(collectionFee({ COLLECT_FEE_PENCE: ' 45 ' }), 45);
+  assert.equal(collectionFee({ COLLECT_FEE_PENCE: '0' }), 0, 'no fee is allowed');
+  for (const bad of ['abc', '-5', '1000', '0.3', '']) assert.equal(collectionFee({ COLLECT_FEE_PENCE: bad }), 30, bad);
+  assert.equal(collectRuntime({ COLLECT_MODE: 'preview', COLLECT_FEE_PENCE: '45' }).ctx.payments.feePence, 45, 'orders use the same fee as the website');
+  assert.equal(feeLabel(30), '30p');
+  assert.equal(feeLabel(120), '£1.20');
 });
 
 test('providers, alert numbers and links come from the environment', () => {

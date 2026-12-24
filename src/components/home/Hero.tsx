@@ -3,14 +3,16 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowUpRight, MapPin, Phone, RotateCw, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { ArrowUpRight, MapPin, Phone, RotateCw, ChevronLeft, ChevronRight, Pause, Play, ShoppingBag } from "lucide-react";
 import Photo from "./Photo";
 import Hours from "@/components/Hours";
 import { shop } from "@/lib/shop";
 import { wheelConfig } from "@/data/wheel";
+import { useCollectOpen, type CollectButtonInfo } from "@/components/CollectOpen";
 
 const slides = ["Inside your local", "Coco Local", "Everyday favourites"];
-export default function Hero() {
+export default function Hero({ collect = null }: { collect?: CollectButtonInfo }) {
+  const collectOpen = useCollectOpen(collect);
   const [version, setVersion] = useState("split");
   const [slide, setSlide] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -38,9 +40,9 @@ export default function Hero() {
       <div className="home-hero-copy">
         <p className="eyebrow">South Benfleet · 210 High Road</p>
         <h1 id="hero-title">Your local.</h1>
-        <p className="home-hero-sub">Groceries, drinks and everyday essentials on High Road. Open seven days, with free parking on site.</p>
+        <p className="home-hero-sub">Groceries, drinks and everyday essentials on High Road. Open seven days, with free parking on site{collectOpen ? ". Order online and collect from the counter." : "."}</p>
         <div className="home-hero-hours"><Hours /></div>
-        <div className="actions"><a href={shop.directions} className="button"><MapPin size={18} aria-hidden="true" />Get directions</a>{!wheelConfig.comingSoon && <Link href="/wheel" className="button secondary"><RotateCw size={18} aria-hidden="true" />Spin the Coco Wheel</Link>}<a href={shop.telephone} className="text-link"><Phone size={16} aria-hidden="true" />Call the shop</a></div>
+        <div className="actions">{collectOpen && <a href="/collect" className="button collect-button"><ShoppingBag size={18} aria-hidden="true" />Click &amp; collect</a>}<a href={shop.directions} className={collectOpen ? "button secondary" : "button"}><MapPin size={18} aria-hidden="true" />Get directions</a>{!wheelConfig.comingSoon && <Link href="/wheel" className="button secondary"><RotateCw size={18} aria-hidden="true" />Spin the Coco Wheel</Link>}<a href={shop.telephone} className="text-link"><Phone size={16} aria-hidden="true" />Call the shop</a></div>
       </div>
       <div className="hero-slideshow" role="region" aria-roledescription="carousel" aria-label="A look at Coco Local" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setPlaying(false)}>
         <div className="hero-slide-stage">

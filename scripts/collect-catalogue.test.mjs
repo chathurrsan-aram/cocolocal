@@ -46,8 +46,14 @@ test('AT-04: two barcodes, a bad price, a stale price or food without allergens 
   assert.deepEqual(problems(approved([item(), item({ sku: 'cola-b' })])), ['cola-b:barcode'], 'barcode reused');
 });
 
-test('AT-05: tobacco, vapes, lottery, blades, solvents and medicines are refused', () => {
-  for (const name of ['Marlboro Gold cigarettes 20', 'Elf Bar vape 600', 'National Lottery scratchcard', 'Stanley knife blades 10',
+test('vapes are listed only as 18+ items in their own category (owner, 24 Dec 2026)', () => {
+  const vape = { sku: 'vape-1', barcode: '5060000000009', name: 'Elf Bar vape 600 Blueberry', category: 'vapes' };
+  assert.deepEqual(problems(approved([item({ ...vape, ageRestriction: 18, food: false })])), []);
+  assert.deepEqual(problems(approved([item({ ...vape, ageRestriction: null, food: false })])), ['vape-1:ageRestriction']);
+});
+
+test('AT-05: tobacco, lottery, blades, solvents and medicines are refused', () => {
+  for (const name of ['Marlboro Gold cigarettes 20', 'National Lottery scratchcard', 'Stanley knife blades 10',
     'Clipper lighter gas 300 ml', 'Paracetamol 500 mg 16 tablets', 'Rolling papers king size']) {
     assert.deepEqual(problems(approved([item({ name })])), ['cola-500:name'], name);
   }

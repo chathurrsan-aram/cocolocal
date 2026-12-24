@@ -5,13 +5,26 @@
 // Collection prices never come from the Deliveroo draft, its uplift or its fee terms.
 // Pure functions only, so `node --test` covers every rule.
 
-export const CATEGORY_IDS = ['groceries', 'snacks', 'slushies', 'household', 'pets', 'world-foods', 'everyday-extras', 'off-licence'] as const;
+export const CATEGORY_IDS = [
+  'soft-drinks', 'energy', 'chocolate', 'sweets', 'crisps', 'biscuits',
+  'beer-cider', 'wine', 'spirits', 'cans-cocktails',
+  'chilled', 'frozen', 'groceries', 'household', 'health', 'pets', 'vapes',
+  // The sample catalogue's older, broader groups.
+  'snacks', 'slushies', 'world-foods', 'everyday-extras', 'off-licence',
+] as const;
 export type CategoryId = (typeof CATEGORY_IDS)[number];
+/** Categories where every item is 18+ (Challenge 25 at collection). */
+export const ADULT_CATEGORIES: readonly CategoryId[] = ['beer-cider', 'wine', 'spirits', 'cans-cocktails', 'vapes', 'off-licence'];
 export const SHOP_AREAS = ['front', 'middle', 'household', 'chilled', 'entrance'] as const;
 export type ShopArea = (typeof SHOP_AREAS)[number];
 
 export type Allergens = {
-  status: 'captured' | 'none-declared';
+  /**
+   * captured: allergens listed (from the pack or a barcode database, `source` says which).
+   * none-declared: checked on the pack and none declared.
+   * ask: not captured yet, so the page tells customers to ask the shop before ordering.
+   */
+  status: 'captured' | 'none-declared' | 'ask';
   contains: string[];
   mayContain: string[];
   source: string;
@@ -71,8 +84,11 @@ export function validGtin(code: string) {
   return (10 - (sum % 10)) % 10 === check;
 }
 
-/** Things the shop has decided never to sell for collection (D5). */
-export const EXCLUDED_NAME = /\b(tobacco|cigarettes?|cigars?|rolling papers?|vapes?|vaping|e-?liquids?|nicotine|lottery|scratch ?cards?|knife|knives|blades?|razor blades?|lighter (?:gas|refills?)|butane|solvents?|paracetamol|ibuprofen|aspirin|medicines?)\b/i;
+/**
+ * Things the shop has decided never to sell for collection (D5). Vapes were on this list until
+ * the owner added them on 24 Dec 2026: they now sit in their own 18+ category instead.
+ */
+export const EXCLUDED_NAME = /\b(tobacco|cigarettes?|cigars?|rolling papers?|lottery|scratch ?cards?|knife|knives|blades?|razor blades?|lighter (?:gas|refills?)|butane|solvents?|paracetamol|ibuprofen|aspirin|medicines?)\b/i;
 const FORBIDDEN_FIELD = /cost|margin|deliveroo|uplift|commission/i;
 
 function ageInDays(iso: string | null | undefined, now: number) {
@@ -103,17 +119,17 @@ export function validateCatalogue(cat: CollectCatalogue, { now = new Date(), che
     else if (seenBarcode.has(barcode)) add(sku, 'barcode', 'Barcode used by another listing');
     seenBarcode.add(barcode);
     if (!item.name?.trim() || !item.packSize?.trim()) add(sku, 'name', 'Name and pack size are required');
-    if (EXCLUDED_NAME.test(`${item.name} ${item.brand ?? ''}`)) add(sku, 'name', 'Excluded category (tobacco, vapes, lottery, blades, solvents, medicines)');
+    if (EXCLUDED_NAME.test(`${item.name} ${item.brand ?? ''}`)) add(sku, 'name', 'Excluded category (tobacco, lottery, blades, solvents, medicines)');
     if (!(CATEGORY_IDS as readonly string[]).includes(item.category)) add(sku, 'category', 'Unknown category');
     if (!(SHOP_AREAS as readonly string[]).includes(item.shopArea)) add(sku, 'shopArea', 'Unknown shop area');
     if (!Number.isInteger(item.pricePence) || item.pricePence <= 0) add(sku, 'pricePence', 'Price must be whole pence above zero');
     if (!['shelf', 'price-marked', 'promotion'].includes(item.priceBasis)) add(sku, 'priceBasis', 'Price basis must be shelf, price-marked or promotion');
     if (item.priceBasis === 'promotion' && !Date.parse(String(item.promotionEnds ?? ''))) add(sku, 'promotionEnds', 'A promotion needs an end date');
     if (!Number.isInteger(item.maxPerOrder) || item.maxPerOrder < 1 || item.maxPerOrder > 24) add(sku, 'maxPerOrder', 'Max per order must be 1–24');
-    if (item.category === 'off-licence' && item.ageRestriction !== 18) add(sku, 'ageRestriction', 'Off-licence items must be 18+');
+    if (ADULT_CATEGORIES.includes(item.category) && item.ageRestriction !== 18) add(sku, 'ageRestriction', 'Alcohol and vapes must be 18+');
     if (item.food) {
       const a = item.allergens;
-      if (!a || !['captured', 'none-declared'].includes(a.status) || !a.source?.trim() || !Date.parse(String(a.capturedAt ?? ''))) {
+      if (!a || !['captured', 'none-declared', 'ask'].includes(a.status) || !a.source?.trim() || !Date.parse(String(a.capturedAt ?? ''))) {
         add(sku, 'allergens', 'Food needs allergen status, source and capture date');
       }
     }
