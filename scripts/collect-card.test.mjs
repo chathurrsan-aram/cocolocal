@@ -5,7 +5,7 @@ import { pickup, openingHours, alcoholHours } from '../src/data/collect/config.t
 import { fixtureCatalogue } from '../src/data/collect/fixture.ts';
 import {
   createOrder, getOrder, listOrders, staffAction, cancelByCustomer, attachCheckout, applyCardOutcome, payInShopInstead,
-  cardHoldEnded, sentToShop, cardOrdersToCheck, currentRev,
+  cardHoldEnded, sentToShop, cardOrdersToCheck, currentRev, withLock, LOCK_SECONDS,
 } from '../src/lib/collect/service.ts';
 import { londonTime } from '../src/lib/collect/time.ts';
 
@@ -204,6 +204,72 @@ test('without card payments set up, only paying in the shop is offered', async (
   const shop = await createOrder(h.ctx, input({ payment: 'in-store' }));
   assert.equal(shop.order.status, 'requested');
   assert.equal(shop.order.totalPence, 165 * 2 + 145 + 30, 'the fee applies when paying in the shop too');
+});
+
+test('when Stripe cannot confirm the hold is gone, nothing changes and the till takes nothing yet', async () => {
+  let releases = 0;
+  const h = harness({
+    gateway: {
+      // The charge may have gone through with its answer lost: nobody knows yet.
+      capture: async () => ({ ok: false, error: 'Stripe could not be reached' }),
+      release: async () => (++releases === 1 ? { ok: false, error: 'Stripe could not be reached' } : { ok: true }),
+    },
+  });
+  const order = await paidOrder(h);
+  await staffAction(h.ctx, order.code, { type: 'accept' });
+  await staffAction(h.ctx, order.code, { type: 'ready' });
+  assert.equal((await staffAction(h.ctx, order.code, { type: 'collected' })).error, 'capture-failed');
+  const unsure = await staffAction(h.ctx, order.code, { type: 'collected', payAtTill: true });
+  assert.equal(unsure.ok, false);
+  assert.equal(unsure.error, 'release-failed');
+  assert.match(unsure.message, /Couldn't release the card hold/);
+  const kept = await getOrder(h.ctx, order.code);
+  assert.equal(kept.status, 'ready', 'not collected');
+  assert.equal(kept.payment, 'card', 'not switched to the till');
+  assert.equal(kept.card.status, 'authorised', 'still held, so it can be tried again');
+  const again = await staffAction(h.ctx, order.code, { type: 'collected', payAtTill: true });
+  assert.equal(again.ok, true);
+  assert.equal(again.order.status, 'collected');
+  assert.equal(again.order.payment, 'in-store');
+  assert.equal(again.order.card.status, 'released');
+});
+
+test('the board asks Stripe about the card orders it checked longest ago, never-checked first', async () => {
+  const h = harness();
+  const made = [];
+  for (const n of [1, 2, 3]) {
+    const { order } = await createOrder(h.ctx, input({ mobile: `07700 90012${n}`, ip: `${n}.${n}.${n}.${n}` }));
+    await attachCheckout(h.ctx, order.code, { id: `cs_test_${n}`, url: `https://checkout.stripe.com/c/pay/cs_test_${n}`, expiresAt: '2026-12-09T10:40:00.000Z', attempt: 1 });
+    made.push(order.code);
+    h.advance(1000);
+  }
+  // The newest two were asked about a minute apart; the oldest never was.
+  h.advance(60e3);
+  await applyCardOutcome(h.ctx, made[2], { sessionId: 'cs_test_3', state: 'open', paymentIntentId: null, amountPence: 0 });
+  h.advance(60e3);
+  await applyCardOutcome(h.ctx, made[1], { sessionId: 'cs_test_2', state: 'open', paymentIntentId: null, amountPence: 0 });
+  h.advance(60e3);
+  const due = cardOrdersToCheck(await listOrders(h.ctx), h.ctx.now(), 20).map(o => o.code);
+  assert.deepEqual(due, [made[0], made[2], made[1]]);
+});
+
+test('an order lock outlasts the slowest card step, and only its holder lets it go', async () => {
+  assert.ok(LOCK_SECONDS >= 2 * 15 + 10, 'room for two Stripe calls of up to 15 seconds each');
+  const h = harness();
+  const store = h.ctx.store;
+  const taken = [];
+  const realSet = store.set.bind(store);
+  store.set = async (key, value, opts) => { if (opts?.nx) taken.push({ key, ex: opts.ex }); return realSet(key, value, opts); };
+  await withLock(h.ctx, 'ABCD12', async () => {
+    // This holder runs past its lease, and another request takes the lock meanwhile.
+    h.advance((LOCK_SECONDS + 1) * 1000);
+    assert.equal(await store.set(taken[0].key, 'newer-holder', { nx: true, ex: LOCK_SECONDS }), true);
+  });
+  assert.equal(taken[0].ex, LOCK_SECONDS);
+  assert.equal(await store.get(taken[0].key), 'newer-holder', 'the newer lock is left alone');
+  await store.del(taken[0].key);
+  await withLock(h.ctx, 'ABCD12', async () => {});
+  assert.equal(await store.get(taken[0].key), null, 'a holder lets go of its own lock');
 });
 
 test('a card that turns out to be charged already is never charged again at the till', async () => {

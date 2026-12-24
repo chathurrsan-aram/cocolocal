@@ -586,6 +586,8 @@ function OrderDrawer({ order, now, setup, onClose, onChanged }: { order: StaffOr
   const [swap, setSwap] = useState<{ index: number; note: string } | null>(null);
   /** The held card couldn't be charged at the counter: offer to take payment at the till. */
   const [captureFailed, setCaptureFailed] = useState<{ message: string; ageCheck?: 'id-checked' | 'removed' } | null>(null);
+  /** After "pay at the till": what to take at the till, now that Stripe has confirmed the card. */
+  const [tillResult, setTillResult] = useState<string | null>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
 
   const loadDetail = useCallback(async () => {
@@ -617,10 +619,15 @@ function OrderDrawer({ order, now, setup, onClose, onChanged }: { order: StaffOr
           setError(data.error === 'wrong-state' ? 'This order has moved on. The screen has been refreshed.'
             : data.error === 'too-early' ? 'You can mark a no-show once the order’s hold time has passed.'
               : data.error === 'age-check-required' ? 'Please do the Challenge 25 check first.'
-                : 'That didn’t work. Please try again.');
+                : data.error === 'release-failed' ? 'Stripe couldn’t confirm the card hold is released, so don’t take payment yet. Wait a moment, then tap again.'
+                  : 'That didn’t work. Please try again.');
         }
       } else if (body.payAtTill) {
         setCaptureFailed(null);
+        const done = data.order as StaffOrderView | undefined;
+        setTillResult(done?.card?.status === 'captured'
+          ? `The card was charged ${formatPence(done.card.capturedPence)} after all. Nothing to take at the till.`
+          : `Card hold released. Take ${formatPence(done?.totalPence ?? order.totalPence)} at the till, by card or cash.`);
       }
       onChanged();
       void loadDetail();
@@ -730,12 +737,14 @@ function OrderDrawer({ order, now, setup, onClose, onChanged }: { order: StaffOr
             </div>
           )}
 
+          {tillResult && <p className="ad-alert is-ok" role="status"><Check size={18} aria-hidden="true" /> {tillResult}</p>}
+
           {captureFailed && (
             <div className="ad-inline-form ad-reject" role="alert" aria-labelledby="ad-capture-title">
               <p id="ad-capture-title" className="ad-form-title"><TriangleAlert size={18} aria-hidden="true" /> The card couldn’t be charged</p>
-              <p>Stripe said: “{captureFailed.message.trim().replace(/\.+$/, '')}.” Take {formatPence(order.totalPence)} at the till instead (card or cash), then tap below. The hold on their card is released, so they aren’t charged twice.</p>
+              <p>Stripe said: “{captureFailed.message.trim().replace(/\.+$/, '')}.” Tap below to release the hold on their card. It checks with Stripe that the card wasn’t charged after all, then tells you what to take at the till.</p>
               <div className="ad-row ad-row-stack">
-                <button type="button" className="ad-btn ad-btn-primary" disabled={busy !== null} onClick={() => act({ type: 'collected', ...(captureFailed.ageCheck ? { ageCheck: captureFailed.ageCheck } : {}), payAtTill: true }, 'collected')}>Paid at the till: mark collected</button>
+                <button type="button" className="ad-btn ad-btn-primary" disabled={busy !== null} onClick={() => act({ type: 'collected', ...(captureFailed.ageCheck ? { ageCheck: captureFailed.ageCheck } : {}), payAtTill: true }, 'collected')}>{busy === 'collected' ? <LoaderCircle size={18} className="cc-spin" aria-hidden="true" /> : null} Release the card, pay at the till</button>
                 <button type="button" className="ad-btn ad-btn-ghost" onClick={() => setCaptureFailed(null)}>Back</button>
               </div>
             </div>

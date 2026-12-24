@@ -49,7 +49,8 @@ Card payment uses Stripe's hosted Checkout, so card details never touch this sit
 **held** at checkout and **charged when the order is collected**, only for what's handed over (if
 items are swapped, unavailable or refused at Challenge 25, the charge is lower). Rejected, cancelled
 and not-collected orders are released, so nothing is charged. If Stripe won't take the charge at
-the counter, the staff screen offers "Paid at the till" and releases the hold.
+the counter, the staff screen offers to release the hold and take payment at the till instead. It
+checks with Stripe first, so a card that was charged after all is never charged twice.
 
 - The key: `STRIPE_SECRET_KEY` for **Production only**, a live key (`sk_live_` or a restricted
   `rk_live_`). It's only used when `COLLECT_MODE=live`; a live key never runs anywhere else. A

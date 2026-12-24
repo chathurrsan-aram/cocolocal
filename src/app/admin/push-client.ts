@@ -85,12 +85,14 @@ async function save(sub: PushSubscription) {
 /**
  * On every visit: if this device already has alerts, tell the server again (it may have lost the
  * list, say after a database change), and quietly renew them if the site's key has changed.
- * Returns the endpoint when this device is signed up.
+ * A visit never signs a device up by itself, so "Stop alerts" stays stopped: only the tap does
+ * (`create`, from enablePush). Returns the endpoint when this device is signed up.
  */
-export async function refreshPush(publicKey: string, granted = false): Promise<string | null> {
-  if (!pushSupported() || (!granted && Notification.permission !== 'granted')) return null;
+export async function refreshPush(publicKey: string, create = false): Promise<string | null> {
+  if (!pushSupported() || (!create && Notification.permission !== 'granted')) return null;
   const reg = await registerWorker();
   let sub = await reg.pushManager.getSubscription();
+  if (!sub && !create) return null;
   if (sub && !sameKey(sub, publicKey)) {
     await sub.unsubscribe().catch(() => false);
     sub = null;

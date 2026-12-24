@@ -195,11 +195,20 @@ export async function latestOrder(ctx: CollectContext): Promise<Order | null> {
   return code ? getOrder(ctx, code) : null;
 }
 
-async function withLock<T>(ctx: CollectContext, code: string, fn: () => Promise<T>): Promise<T> {
+/**
+ * Longer than anything done while holding an order's lock: the slowest is a card payment step,
+ * two Stripe calls of at most 15 seconds each (see stripe.ts), so another request can never take
+ * the lock and change the order while a payment is still being settled.
+ */
+export const LOCK_SECONDS = 60;
+
+/** One change to an order at a time. Only the holder lets go of the lock, so an old one can't free a newer one. */
+export async function withLock<T>(ctx: CollectContext, code: string, fn: () => Promise<T>): Promise<T> {
   const key = keys(ctx).lock(code);
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (await ctx.store.set(key, '1', { nx: true, ex: 10 })) {
-      try { return await fn(); } finally { await ctx.store.del(key); }
+  const token = globalThis.crypto.randomUUID();
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await ctx.store.set(key, token, { nx: true, ex: LOCK_SECONDS })) {
+      try { return await fn(); } finally { if ((await ctx.store.get(key)) === token) await ctx.store.del(key); }
     }
     await new Promise(r => setTimeout(r, 50));
   }
@@ -538,9 +547,12 @@ export function sentToShop(order: Order) {
 }
 
 /** Unpaid card orders worth asking Stripe about (not checked in the last `minAgeSec`). */
+/** Card orders still open on Stripe and not asked about lately, the longest-unchecked first (never checked before all). */
 export function cardOrdersToCheck(orders: Order[], now: Date, minAgeSec = 20) {
+  const checked = (o: Order) => (o.card?.checkedAt ? Date.parse(o.card.checkedAt) : 0);
   return orders.filter(o => o.status === 'awaiting_payment' && o.card?.sessionId
-    && (!o.card.checkedAt || now.getTime() - Date.parse(o.card.checkedAt) > minAgeSec * 1000));
+    && (!o.card.checkedAt || now.getTime() - Date.parse(o.card.checkedAt) > minAgeSec * 1000))
+    .sort((a, b) => checked(a) - checked(b));
 }
 
 // ---------------------------------------------------------------- staff
@@ -555,7 +567,7 @@ export type StaffAction =
   | { type: 'no-show' }
   | { type: 'line'; index: number; state: LineState; note?: string };
 
-export type StaffActionError = 'not-found' | 'bad-action' | 'wrong-state' | 'age-check-required' | 'too-early' | 'bad-line' | 'capture-failed';
+export type StaffActionError = 'not-found' | 'bad-action' | 'wrong-state' | 'age-check-required' | 'too-early' | 'bad-line' | 'capture-failed' | 'release-failed';
 
 const NEXT: Record<string, { from: OrderStatus[]; to: OrderStatus }> = {
   accept: { from: ['requested'], to: 'accepted' },
@@ -657,6 +669,10 @@ export async function staffAction(ctx: CollectContext, code: string, action: Sta
         if (released.capturedPence) {
           // Never charge twice: the card already paid, so the till takes nothing.
           note = [note, `Card already charged ${formatPence(released.capturedPence)}: nothing to pay at the till`].filter(Boolean).join('. ');
+        } else if (!released.ok) {
+          // Stripe couldn't say whether the hold is gone, so the card may still be charged (say an
+          // earlier charge went through but its answer was lost). Change nothing: try again shortly.
+          return { ok: false, error: 'release-failed', order: (await getOrder(ctx, existing.code))!, message: card.error ?? 'Stripe could not be reached' };
         } else {
           order.payment = 'in-store';
           note = [note, 'Card hold released: paid at the till'].filter(Boolean).join('. ');
