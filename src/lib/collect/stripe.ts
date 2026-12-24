@@ -180,6 +180,46 @@ export function checkoutOutcome(session: CheckoutSession): { state: 'open' | 'au
 
 // ---------------------------------------------------------------- webhook
 
+// ---------------------------------------------------------------- key check
+
+/** ok: allowed · missing: a restricted key without this permission · bad-key: Stripe refused the key. */
+export type KeyPermission = 'ok' | 'missing' | 'bad-key' | 'unknown';
+export type KeyCheck = { at: string; mode: 'test' | 'live'; checkout: KeyPermission; payments: KeyPermission; webhooks: KeyPermission };
+
+// Writes aimed at objects that don't exist. Stripe checks a restricted key's permission for the
+// endpoint first (403), and only then looks the object up (404), so a 404 means "allowed".
+const KEY_PROBES = {
+  checkout: ['POST', 'checkout/sessions/cs_coco_key_check/expire'],
+  payments: ['POST', 'payment_intents/pi_coco_key_check/cancel'],
+  webhooks: ['DELETE', 'webhook_endpoints/we_coco_key_check'],
+} as const;
+
+/**
+ * What the key may do, found without creating, changing or charging anything, so it is safe on
+ * the live account: opening payment pages (Checkout Sessions: Write), taking or releasing card
+ * holds (PaymentIntents: Write) and the payment backup (Webhook Endpoints: Write).
+ */
+export async function checkStripeKey(cfg: StripeConfig, now = new Date(), fetchImpl?: Fetch): Promise<KeyCheck> {
+  const probe = async ([method, path]: readonly ['POST' | 'DELETE', string]): Promise<KeyPermission> => {
+    try {
+      await call(cfg, method, path, null, { fetchImpl });
+      return 'unknown';
+    } catch (e) {
+      if (!(e instanceof StripeError)) return 'unknown';
+      if (e.status === 404 || e.code === 'resource_missing') return 'ok';
+      if (e.status === 403) return 'missing';
+      if (e.status === 401) return 'bad-key';
+      return 'unknown';
+    }
+  };
+  const [checkout, payments, webhooks] = await Promise.all([probe(KEY_PROBES.checkout), probe(KEY_PROBES.payments), probe(KEY_PROBES.webhooks)]);
+  return { at: now.toISOString(), mode: cfg.mode, checkout, payments, webhooks };
+}
+
+export function keyCheckOk(check: KeyCheck | null) {
+  return Boolean(check && check.checkout === 'ok' && check.payments === 'ok' && check.webhooks === 'ok');
+}
+
 export const WEBHOOK_EVENTS = ['checkout.session.completed', 'checkout.session.expired', 'payment_intent.canceled'];
 
 /** Where the webhook's signing secret is kept, per Stripe mode and webhook address. */

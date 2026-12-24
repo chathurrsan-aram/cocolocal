@@ -2,9 +2,10 @@
 // so there are no new npm dependencies. Each provider switches on when its keys are set
 // in Vercel; without keys nothing is sent and the staff screen says what's missing.
 //
-//   RESEND_API_KEY             turns on email. COLLECT_EMAIL_FROM sets the sender
-//                              (default "Coco Local <onboarding@resend.dev>", which can only
-//                              email the Resend account's own address until a domain is verified)
+//   RESEND_API_KEY             turns on email. COLLECT_EMAIL_FROM sets the sender (default
+//                              "Coco Local <orders@cocolocal.co.uk>"). Until that domain is verified
+//                              in Resend, a send falls back to Resend's test sender, which can only
+//                              reach the Resend account's own address
 //   TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN
 //                              turn on WhatsApp via Twilio. TWILIO_WHATSAPP_FROM defaults to the
 //                              sandbox number whatsapp:+14155238886
@@ -21,6 +22,11 @@ type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 
 export const SANDBOX_FROM = 'whatsapp:+14155238886';
+/** The shop's own sender, on the domain verified in Resend. */
+export const SHOP_EMAIL_FROM = 'Coco Local <orders@cocolocal.co.uk>';
+/** Resend's test sender: works before any domain is verified, but only to the account's own address. */
+export const RESEND_TEST_FROM = 'Coco Local <onboarding@resend.dev>';
+const UNVERIFIED_DOMAIN = /domain is not verified|not verified|verify (?:a|your) domain/i;
 const TIMEOUT_MS = 9000;
 
 export function emailConfigFromEnv(env: Env, fallbackReplyTo: string | null = null): EmailConfig | null {
@@ -28,7 +34,7 @@ export function emailConfigFromEnv(env: Env, fallbackReplyTo: string | null = nu
   if (!apiKey) return null;
   return {
     provider: 'resend', apiKey,
-    from: env.COLLECT_EMAIL_FROM?.trim() || 'Coco Local <onboarding@resend.dev>',
+    from: env.COLLECT_EMAIL_FROM?.trim() || SHOP_EMAIL_FROM,
     replyTo: env.COLLECT_EMAIL_REPLY_TO?.trim() || fallbackReplyTo,
   };
 }
@@ -63,7 +69,18 @@ function metaHint(code: number) {
 
 const describe = (e: unknown) => (e instanceof Error ? (e.name === 'TimeoutError' ? 'timed out' : e.message) : String(e)).slice(0, 200);
 
-export async function sendEmail(cfg: EmailConfig, msg: { to: string; subject: string; html: string; text: string; idempotencyKey?: string }, fetchImpl: Fetch = fetch): Promise<SendResult> {
+type EmailMessage = { to: string; subject: string; html: string; text: string; idempotencyKey?: string };
+
+export async function sendEmail(cfg: EmailConfig, msg: EmailMessage, fetchImpl: Fetch = fetch): Promise<SendResult> {
+  const first = await postEmail(cfg, cfg.from, msg, fetchImpl);
+  if (first.ok || cfg.from.includes('@resend.dev') || !UNVERIFIED_DOMAIN.test(first.error ?? '')) return first;
+  // The shop's domain isn't verified in Resend yet (DNS records still to add or still spreading):
+  // Resend's test sender still reaches the account's own inbox, so a test email gets through.
+  const retry = await postEmail(cfg, RESEND_TEST_FROM, { ...msg, idempotencyKey: msg.idempotencyKey && `${msg.idempotencyKey}:test-sender` }, fetchImpl);
+  return retry.ok ? retry : first;
+}
+
+async function postEmail(cfg: EmailConfig, from: string, msg: EmailMessage, fetchImpl: Fetch): Promise<SendResult> {
   try {
     const res = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
@@ -72,7 +89,7 @@ export async function sendEmail(cfg: EmailConfig, msg: { to: string; subject: st
         ...(msg.idempotencyKey ? { 'Idempotency-Key': msg.idempotencyKey.slice(0, 256) } : {}),
       },
       body: JSON.stringify({
-        from: cfg.from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text,
+        from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text,
         ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
         tags: [{ name: 'feature', value: 'click-and-collect' }],
       }),

@@ -25,6 +25,7 @@
 //   GET  admin/push                    devices that get phone alerts (Web Push)
 //   POST admin/push {subscription,label}  this device wants phone alerts · admin/push/remove {endpoint}
 //   POST admin/push/test {endpoint?}   send a test phone alert (to one device, or all)
+//   POST admin/stripe/check            what the Stripe key may do, asked without making a payment
 //   GET  admin/preview/CODE?kind=…     the order email as HTML, for a look without sending (CODE=SAMPLE: made-up order)
 import { after, NextResponse, type NextRequest } from 'next/server';
 import { collectRuntime, notifyDeps, setupStatus, type CollectRuntime } from '@/lib/collect/runtime';
@@ -33,13 +34,13 @@ import {
   createOrder, getOrder, listOrders, latestOrder, currentRev, getSettings, setPaused, availableSlots, tokenMatches, cancelByCustomer,
   staffAction, recordNotifications, checkStaffPin, customerView, staffView, rateLimit, normaliseOrderCode,
   attachCheckout, checkoutFailed, applyCardOutcome, payInShopInstead, cardOrdersToCheck, cardHoldEnded, sentToShop,
-  listPushSubscriptions, savePushSubscription, removePushSubscriptions,
+  listPushSubscriptions, savePushSubscription, removePushSubscriptions, readKeyCheck, saveKeyCheck,
   type CreateOrderError, type NotificationEntry, type Order, type StaffAction, type LineState,
 } from '@/lib/collect/service';
 import { cleanSubscription, sendPush, siteVapidKeys, type PushMessage, type PushSubscription } from '@/lib/collect/push';
 import {
   createCheckout, getCheckout, expireCheckout, cancelPayment, checkoutOutcome, ensureWebhook, verifyStripeSignature, webhookStoreKey,
-  type CheckoutLine, type CheckoutSession,
+  checkStripeKey, type CheckoutLine, type CheckoutSession, type KeyCheck,
 } from '@/lib/collect/stripe';
 import { collectCategories } from '@/data/collect/categories';
 import {
@@ -177,6 +178,38 @@ function ensureWebhookLater(rt: CollectRuntime) {
       console.error('[collect] Stripe webhook set-up failed, trying again in 10 minutes', error);
     } finally {
       await rt.ctx.store.del(lock).catch(() => undefined);
+    }
+  });
+}
+
+const KEY_CHECK_EVERY_MS = 6 * 3600_000;
+
+/** Runs the Stripe key check (no payment, see stripe.ts) now and keeps the answer for the set-up panel. */
+async function runKeyCheck(rt: CollectRuntime): Promise<KeyCheck | null> {
+  if (!rt.stripe) return null;
+  const check = await checkStripeKey(rt.stripe, rt.ctx.now());
+  await saveKeyCheck(rt.ctx, check);
+  // In the logs, so a missing permission shows up before a customer finds it. Never the key itself.
+  console.log(`[collect] Stripe ${check.mode} key check: checkout ${check.checkout}, payments ${check.payments}, webhooks ${check.webhooks}`);
+  return check;
+}
+
+/** When the staff board loads: check the key now and then (at most every 6 hours from each server). */
+function keyCheckLater(rt: CollectRuntime) {
+  const stripe = rt.stripe;
+  if (!stripe) return;
+  const g = globalThis as unknown as { __cocoStripeKeyCheck?: Record<string, number> };
+  const next = (g.__cocoStripeKeyCheck ??= {});
+  if (Date.now() < (next[stripe.mode] ?? 0)) return;
+  next[stripe.mode] = Date.now() + KEY_CHECK_EVERY_MS;
+  after(async () => {
+    try {
+      const last = await readKeyCheck(rt.ctx);
+      if (last && last.mode === stripe.mode && Date.now() - Date.parse(last.at) < KEY_CHECK_EVERY_MS) return;
+      await runKeyCheck(rt);
+    } catch (error) {
+      next[stripe.mode] = Date.now() + WEBHOOK_RETRY_MS;
+      console.error('[collect] Stripe key check failed', error);
     }
   });
 }
@@ -379,14 +412,16 @@ async function handleGet(req: NextRequest, rt: CollectRuntime, path: string[]) {
       const since = Number(req.nextUrl.searchParams.get('since') ?? -1);
       const rev = await currentRev(ctx);
       if (since === rev) return json({ ok: true, rev, unchanged: true });
-      const [orders, settings] = await Promise.all([listOrders(ctx), getSettings(ctx)]);
+      const [orders, settings, keyCheck] = await Promise.all([listOrders(ctx), getSettings(ctx), rt.stripe ? readKeyCheck(ctx) : null]);
       ensureWebhookLater(rt);
+      keyCheckLater(rt);
       // Card orders reach the board once the card is held; unpaid ones stay off it.
       const board = orders.filter(sentToShop);
       return json({
         ok: true, rev, now: ctx.now().toISOString(), paused: settings.paused, setup: setupStatus(rt),
         orders: board.map(o => staffView(o, ctx.hours, ctx.config.specialHours)),
         awaitingPayment: orders.filter(o => o.status === 'awaiting_payment').length,
+        keyCheck: keyCheck && rt.stripe && keyCheck.mode === rt.stripe.mode ? keyCheck : null,
       });
     }
 
@@ -588,6 +623,12 @@ async function handlePost(req: NextRequest, rt: CollectRuntime, path: string[]) 
         return json({ ok: true, result: { ok: entry.ok, error: entry.error ?? null } });
       }
       return notFound();
+    }
+
+    if (b === 'stripe' && c === 'check') {
+      if (!rt.stripe) return fail('card-not-set-up', 503);
+      if (!(await rateLimit(ctx, 'stripe-check', ip, 6, 600))) return fail('rate-limited', 429);
+      return json({ ok: true, keyCheck: await runKeyCheck(rt) });
     }
 
     if (b === 'settings' && !c) {

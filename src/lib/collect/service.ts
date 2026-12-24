@@ -2,6 +2,7 @@
 // (Upstash Redis in production, an in-memory map in tests and the labelled demo).
 // Every rule is decided here on the server: prices, limits, slots, 18+ checks and states.
 import type { PushSubscription } from './push.ts';
+import type { KeyCheck } from './stripe.ts';
 import { randomBytes } from 'node:crypto';
 import type { WheelStore } from '../wheel/store.ts';
 import type { DayHours, PickupConfig, WeekHours } from '../../data/collect/config.ts';
@@ -127,6 +128,7 @@ const keys = (ctx: CollectContext) => {
     rate: (name: string, who: string, window: number) => `${p}:rl:${name}:${who}:${window}`,
     staffFail: (ip: string) => `${p}:staff-fail:${ip}`,
     pushSubs: `${p}:push:subs`,
+    stripeKeyCheck: `${p}:stripe:key-check`,
   };
 };
 
@@ -676,6 +678,22 @@ export async function staffAction(ctx: CollectContext, code: string, action: Sta
     if ((action.type === 'reject' || action.type === 'no-show') && order.card?.status === 'authorised') await releaseHold(ctx, order);
     return { ok: true, order: await finish(ctx, order, rule.to, 'staff', note), changed: rule.to };
   });
+}
+
+// ---------------------------------------------------------------- Stripe key check
+
+/** The last check of what the Stripe key may do (see stripe.ts checkStripeKey), for the set-up panel. */
+export async function readKeyCheck(ctx: CollectContext): Promise<KeyCheck | null> {
+  const raw = await ctx.store.get(keys(ctx).stripeKeyCheck);
+  try {
+    return raw ? (JSON.parse(raw) as KeyCheck) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveKeyCheck(ctx: CollectContext, check: KeyCheck) {
+  await ctx.store.set(keys(ctx).stripeKeyCheck, JSON.stringify(check), { ex: 30 * DAY });
 }
 
 // ---------------------------------------------------------------- staff phone alerts (Web Push)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
   stripeConfigFromEnv, verifyStripeSignature, ensureWebhook, createCheckout, checkoutOutcome, StripeError, WEBHOOK_EVENTS,
+  checkStripeKey, keyCheckOk,
 } from '../src/lib/collect/stripe.ts';
 
 // Made-up keys in the right shape. None of them work anywhere.
@@ -174,4 +175,37 @@ test('the card gateway asks Stripe what happened before calling a charge or a re
   assert.equal(charged.capturedPence, 505, 'already charged: the till must not take money too');
   assert.deepEqual(await gw('canceled', { status: 404, code: 'resource_missing', message: 'No such payment_intent' }).release(order), { ok: true });
   assert.equal((await stripeGateway(testCfg, 'preview', async () => { throw new TypeError('fetch failed'); }).capture(order, 400)).ok, false);
+});
+
+test('the key check asks about objects that don\'t exist, so it never creates or charges anything', async () => {
+  const cfg = { secretKey: 'rk_live_x', mode: 'live', apiBase: 'https://api.stripe.com' };
+  const calls = [];
+  const stripe = answers => async (url, init) => {
+    calls.push(`${init.method} ${new URL(url).pathname}`);
+    const [status, error] = answers(new URL(url).pathname);
+    return new Response(JSON.stringify({ error }), { status });
+  };
+  const missing = { type: 'invalid_request_error', code: 'resource_missing', message: 'No such object' };
+  const now = new Date('2026-12-25T10:00:00Z');
+  const allowed = await checkStripeKey(cfg, now, stripe(() => [404, missing]));
+  assert.deepEqual(allowed, { at: now.toISOString(), mode: 'live', checkout: 'ok', payments: 'ok', webhooks: 'ok' });
+  assert.equal(keyCheckOk(allowed), true);
+  assert.deepEqual(calls.sort(), [
+    'DELETE /v1/webhook_endpoints/we_coco_key_check',
+    'POST /v1/checkout/sessions/cs_coco_key_check/expire',
+    'POST /v1/payment_intents/pi_coco_key_check/cancel',
+  ]);
+
+  // A restricted key without Webhook Endpoints: Write.
+  const noWebhooks = await checkStripeKey(cfg, now, stripe(path => path.includes('webhook')
+    ? [403, { type: 'invalid_request_error', message: 'The provided key does not have the required permissions for this endpoint' }]
+    : [404, missing]));
+  assert.deepEqual([noWebhooks.checkout, noWebhooks.payments, noWebhooks.webhooks], ['ok', 'ok', 'missing']);
+  assert.equal(keyCheckOk(noWebhooks), false);
+
+  const revoked = await checkStripeKey(cfg, now, stripe(() => [401, { type: 'invalid_request_error', message: 'Invalid API Key provided' }]));
+  assert.deepEqual([revoked.checkout, revoked.payments, revoked.webhooks], ['bad-key', 'bad-key', 'bad-key']);
+  const offline = await checkStripeKey(cfg, now, async () => { throw new Error('offline'); });
+  assert.equal(offline.checkout, 'unknown');
+  assert.equal(keyCheckOk(null), false);
 });

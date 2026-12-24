@@ -7,6 +7,8 @@
 //                           (UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN also work)
 //   COLLECT_STAFF_PIN       PIN for /admin. Preview deployments fall back to the demo PIN 2468
 //   COLLECT_GATE_PASSWORD   password in front of /collect (needed to run the demo on the live site)
+//   COLLECT_PUBLIC_FROM     when customers can order on the live site (default launchCalendar.publicFrom;
+//                           "now" opens it at once). Before then only signed-in staff can order
 //   COLLECT_SECRET          signs staff and gate cookies (falls back to WHEEL_SECRET, then a key
 //                           derived from the Redis token, so it rarely needs setting)
 //   RESEND_API_KEY, TWILIO_* or WHATSAPP_*   email and WhatsApp (see notify/send.ts)
@@ -31,6 +33,7 @@ import { shop } from '../shop.ts';
 import { hmac } from './auth.ts';
 import { liveGate } from './catalogue.ts';
 import { collectMode, isProduction, type CollectMode } from './mode.ts';
+import { publicFrom } from './public.ts';
 import { emailConfigFromEnv, whatsappConfigFromEnv, type EmailConfig, type WhatsAppConfig } from './notify/send.ts';
 import type { NotifyDeps } from './notify/index.ts';
 import type { CardGateway, CollectContext, Order, PaymentSettings } from './service.ts';
@@ -48,7 +51,8 @@ export type CollectRuntime = {
   /** '' means staff sign-in is switched off until COLLECT_STAFF_PIN is set. */
   staffPin: string;
   demoPin: boolean;
-  gate: { required: boolean; password: string | null };
+  /** opensAt: the live shop is staff-only until then (see public.ts). */
+  gate: { required: boolean; password: string | null; opensAt: string | null };
   /** Live mode only opens when every check passes; preview always reports ok. */
   live: { ok: boolean; reasons: string[] };
   email: EmailConfig | null;
@@ -122,12 +126,16 @@ export function collectRuntime(env: Env = process.env): CollectRuntime | null {
     ? liveGate({ catalogue, now: now(), storageReady: storage === 'redis', secretReady: Boolean(explicitSecret || token), staffPinReady: envPin.length >= 4, paused: false })
     : { ok: true, reasons: [] };
 
+  // Before the public opening the live shop lets in signed-in staff only, for a real trial order.
+  const opens = publicFrom(env);
+  const staffOnlyUntil = opens && now().getTime() < opens.getTime() ? opens.toISOString() : null;
+
   const shopWhatsAppRaw = env.COLLECT_SHOP_WHATSAPP?.trim() ?? shop.telephone.replace(/^tel:/, '');
   const shopEmailRaw = env.COLLECT_SHOP_EMAIL?.trim() ?? '';
   return {
     mode, production, ctx, storage, staffPin, demoPin: !envPin && Boolean(staffPin),
     // A demo on the live site always sits behind a password; elsewhere only when one is set.
-    gate: { required: Boolean(gatePassword) || (production && mode === 'preview'), password: gatePassword },
+    gate: { required: Boolean(gatePassword) || (production && mode === 'preview') || Boolean(staffOnlyUntil), password: gatePassword, opensAt: staffOnlyUntil },
     live,
     email: emailConfigFromEnv(env, shop.email),
     whatsapp: whatsappConfigFromEnv(env),
@@ -202,6 +210,8 @@ export function setupStatus(rt: CollectRuntime) {
     storageError: unreachable ? fallback?.degradedCode ?? null : null,
     demoPin: rt.demoPin,
     gate: rt.gate.required ? (rt.gate.password ? 'password' : 'staff-only') : 'open',
+    /** Live shop not open to customers yet: they can order from this moment. */
+    opensAt: rt.gate.opensAt,
     email: rt.email ? { provider: 'resend', from: rt.email.from, sandboxSender: rt.email.from.includes('@resend.dev') } : null,
     whatsapp: wa ? { provider: wa.provider, sandbox: wa.provider === 'twilio' ? wa.sandbox : false } : null,
     shopWhatsApp: rt.shopWhatsApp ? `${rt.shopWhatsApp.slice(0, 3)} *** ***${rt.shopWhatsApp.slice(-3)}` : null,
