@@ -16,7 +16,7 @@
 //   COLLECT_SHOP_EMAIL      email copy of every new order (kept out of the code: it is private)
 //   STRIPE_SECRET_KEY       card payments (see stripe.ts). A test key on Preview, a live key on Production
 //   COLLECT_FEE_PENCE       collection fee per order in pence (default pickup.collectionFeePence)
-//   COLLECT_VAPES_BY_CARD   1 once Stripe has approved vape sales; until then vape baskets pay in the shop
+//   COLLECT_VAPES_BY_CARD   0 makes baskets with vapes pay in the shop (card is allowed by default)
 //
 // Without Redis, preview mode keeps orders in this server's memory: fine for a quick look,
 // but they vanish when Vercel restarts the function. Live mode never runs without Redis.
@@ -112,7 +112,7 @@ export function collectRuntime(env: Env = process.env): CollectRuntime | null {
   const feePence = collectionFee(env);
   const payments: PaymentSettings = {
     card: Boolean(stripe), cardMode: stripe?.mode ?? 'test',
-    vapesByCard: env.COLLECT_VAPES_BY_CARD?.trim() === '1' || config.vapesByCard,
+    vapesByCard: env.COLLECT_VAPES_BY_CARD?.trim() === '0' ? false : env.COLLECT_VAPES_BY_CARD?.trim() === '1' || config.vapesByCard,
     feePence,
   };
 

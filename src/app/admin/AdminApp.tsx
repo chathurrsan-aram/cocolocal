@@ -973,7 +973,7 @@ function SetupPanel({ setup, keyCheck, alerts, paused, onClose, onSignOut, onKey
           {setup.card ? (
             <SetupRow ok={!checked || keyGood} icon={<CreditCard size={18} />} title={setup.card.mode === 'live' ? 'Card payments are on' : 'Card payments are on (Stripe test mode)'}>
               The card is held at checkout and charged when the order is collected, only for what is handed over. Rejected, cancelled and not-collected orders are released, so nothing is charged.
-              {!setup.card.vapes && ' Baskets with vapes pay in store until Stripe approves vape sales.'}
+              {!setup.card.vapes && ' Baskets with vapes pay in store (COLLECT_VAPES_BY_CARD is 0).'}
               <div className="ad-keycheck">
                 <p><KeyRound size={16} aria-hidden="true" /> <strong>Stripe key</strong> {checked ? <small>checked {ago(checked.at, new Date())}</small> : <small>not checked yet</small>}</p>
                 {checked && (

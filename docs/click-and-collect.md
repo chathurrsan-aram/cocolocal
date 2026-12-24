@@ -63,8 +63,9 @@ checks with Stripe first, so a card that was charged after all is never charged 
   event never loses an order.
 - Card orders wait off the staff screen ("N customers paying by card") until the card is held.
   Unfinished payments expire after about 30 minutes.
-- Vapes: e-cigarettes are on Stripe's restricted list, so baskets with vapes pay in store until
-  Stripe approves them. Then set `COLLECT_VAPES_BY_CARD=1` and redeploy.
+- Vapes: baskets with vapes can be paid by card too (the shop's choice, 24 Dec 2026), with the
+  same 18+ confirmation and ID check at collection. E-cigarettes are on Stripe's restricted list,
+  so if Stripe objects, set `COLLECT_VAPES_BY_CARD=0` and redeploy: those baskets then pay in store.
 - A Stripe hold lasts 7 days, longer than any collection slot (today plus two days).
 
 ## Phone alerts for staff
@@ -109,7 +110,7 @@ Never put keys in the code or in chat. After adding or changing one, redeploy.
 | `COLLECT_SHOP_EMAIL` | Optional | Sends the shop a copy of every new order |
 | `COLLECT_PUBLIC_FROM` | Optional | When customers can order on the live site. See "Opening day" |
 | `COLLECT_FEE_PENCE` | Optional | Collection fee in pence. Defaults to 30 |
-| `COLLECT_VAPES_BY_CARD` | Optional | `1` once Stripe approves vape sales |
+| `COLLECT_VAPES_BY_CARD` | Optional | `0` makes baskets with vapes pay in store. Card is allowed by default |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | Optional WhatsApp alerts (Meta) | Phone alerts already cover new orders. From developers.facebook.com → your app → WhatsApp → API Setup |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` | Optional WhatsApp alerts (Twilio) | Alternative to Meta. Free trial accounts can't send custom text |
 | `COLLECT_SHOP_WHATSAPP` | Optional | Number that gets WhatsApp alerts. Defaults to the shop phone. `off` turns them off |
