@@ -9,7 +9,7 @@ export async function POST(req:Request) {
      Number(req.headers.get('content-length'))>512) return send({},403);
  try {
   const {key,action,voucher}=await req.json();
-  if(typeof key!=='string'||createHash('sha256').update(key).digest('hex')!=='f67b67f4969d943f7b9c04c9741eb44ac850345c5f6de823f087553e99d54854')return send({},401);
+  if(typeof key!=='string'||createHash('sha256').update(key).digest('hex')!==process.env.CHRISTMAS_STAFF_KEY_SHA256)return send({},401);
   if(!['dashboard','verify','collect'].includes(action)||
     (action!=='dashboard'&&(typeof voucher!=='string'||!/^V[A-F0-9]{12}$/.test(voucher))))return send({},400);
   const result=await fetch(endpoint,{method:'POST',cache:'no-store',signal:AbortSignal.timeout(18000),body:JSON.stringify({action,key,voucher})});
